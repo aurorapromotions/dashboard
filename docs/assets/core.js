@@ -16,6 +16,11 @@ const TOOLS=[
 const LEVELS={none:"No access",limited:"Limited",full:"Full"};
 const LEVEL_HELP={limited:"Own records only · can add and edit, not delete",full:"Everything in this tool, including delete and settings"};
 const PAGE=Object.assign({tool:"home",base:""},window.PAGE||{});
+// brand icon for the browser tab and phone home screen, added here so every page gets it
+[["icon","favicon.png"],["apple-touch-icon","apple-touch-icon.png"]].forEach(([rel,f])=>{
+  if(document.querySelector(`link[rel="${rel}"]`))return;
+  const l=document.createElement("link");l.rel=rel;l.href=PAGE.base+"assets/"+f;document.head.appendChild(l);
+});
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 
 const isLocal=/^(localhost|127\.0\.0\.1)$/.test(location.hostname);
@@ -36,7 +41,7 @@ window.APP=APP;
 function gate(inner){
   let el=document.getElementById("ap-gate");
   if(!el){el=document.createElement("div");el.id="ap-gate";el.className="ap-gate";(document.body||document.documentElement).appendChild(el)}
-  el.innerHTML=`<div class="ap-card"><h1>Aurora Promotions <span>Dashboard</span></h1>${inner}</div>`;
+  el.innerHTML=`<div class="ap-card"><img class="ap-logo" src="${PAGE.base}assets/logo.png" alt="Aurora Promotions logo"><h1>Aurora Promotions <span>Dashboard</span></h1>${inner}</div>`;
   return el;
 }
 const hideGate=()=>{const el=document.getElementById("ap-gate");if(el)el.remove()};
@@ -88,7 +93,7 @@ function renderBar(){
   if(APP.isAdmin)links.push(["team","Team & Access","team/"]);
   const m=APP.member;
   const b=document.createElement("header");b.className="ap-bar";
-  b.innerHTML=`<div class="ap-bar-in"><a class="ap-brand" href="${PAGE.base||"./"}">Aurora Promotions <span>Dashboard</span></a>
+  b.innerHTML=`<div class="ap-bar-in"><a class="ap-brand" href="${PAGE.base||"./"}"><img src="${PAGE.base}assets/logo.png" alt="">Aurora Promotions <span>Dashboard</span></a>
     <nav class="ap-nav" aria-label="Tools">${links.map(([k,l,h])=>`<a href="${PAGE.base}${h}"${PAGE.tool===k?' aria-current="page"':""}>${esc(l)}</a>`).join("")}</nav>
     <div class="ap-user">${APP.demo?'<span class="ap-demo">Demo</span>':""}<span><b>${esc(m.name||m.email)}</b> · ${APP.roleLabel(m)}</span><button class="ap-btn ap-small" id="ap-out">Sign out</button></div></div>`;
   document.body.prepend(b);
