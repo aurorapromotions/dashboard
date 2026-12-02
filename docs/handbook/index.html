@@ -70,6 +70,7 @@
 <table><thead><tr><th>Tool</th><th>What it does</th><th>Status</th></tr></thead><tbody>
 <tr><td><b>Sales Navigator</b></td><td>Order log and sales dashboard: sales, gross and net profit by year, month, sales rep and customer.</td><td>Live</td></tr>
 <tr><td><b>Team &amp; Access</b></td><td>Admins add people, choose how they sign in and which tools they can use.</td><td>Live</td></tr>
+<tr><td><b>Price Calculator</b></td><td>Prices an order from net costs (40% margin on unit and run charges, 20% on setup and other fixed costs, shipping at cost). Open to every team member; saves nothing.</td><td>Live</td></tr>
 <tr><td><b>Handbook</b></td><td>This page.</td><td>Live</td></tr>
 <tr><td><b>Projects</b></td><td>Internal team projects and tasks: assignments, due dates, progress and comments (not linked to clients).</td><td>Live</td></tr>
 <tr><td><b>Clients &amp; Seasons</b></td><td>Every client contact (built from orders), seasonal outreach with your website catalog links, emails opened in the rep's company Gmail/Outlook, follow-up reminders after 4 days without a reply.</td><td>Live</td></tr>
@@ -167,6 +168,16 @@ Net profit       = Gross profit − Rep commission ($) − Platform fee − Cust
 <tr><td><b>Limited</b> (team members)</td><td>See only projects they're on and their tasks; add tasks for themselves; change their own tasks (not reassign them); comment on any task in their projects. No deleting.</td></tr>
 </tbody></table>
 <p>Behind the scenes each project and task stores its <code>team</code> (email addresses), and the security rules only let a Limited person read records whose team includes them.</p>
+
+<h3 id="pricing">Price Calculator</h3>
+<p>A calculator only: it reads and saves nothing in the database (each browser remembers its own last entries). Every active team member can use it; it doesn't appear on the Team &amp; Access page because there is nothing to restrict. All inputs are <b>net costs</b>, and each cost type gets its own margin with <i>sell price = net cost ÷ (1 − margin)</i>:</p>
+<ul>
+  <li><b>Unit cost and run charge</b> (per unit): 40% by default (÷ 0.6); quick picks 40%, 35%, 30%, 25%.</li>
+  <li><b>Setup and other fixed costs</b> (LTM, second setup; whole order): 20% by default (÷ 0.8).</li>
+  <li><b>Shipping</b> (whole order): no margin, passed through at cost, and never counted in the margin.</li>
+  <li><b>Final unit price</b> = unit sell + run sell + (setup sell + other fixed sell) ÷ quantity + shipping ÷ quantity. A blank or 0 quantity counts as 1; blank or negative costs count as 0; margins are capped at 95%.</li>
+</ul>
+<p>The formula lives in one file, <code>docs/assets/price-quote.js</code>; the page only displays it.</p>
 
 <h2 id="clients">7. Clients &amp; Seasons</h2>
 <p>For now the dashboard focuses on <b>existing clients</b>: every 1.5–2 months there is a new season (golf, holidays, back to school…), and each rep reaches out to their clients with the season's catalog link from the Aurora website, then follows up.</p>
@@ -328,6 +339,7 @@ Net profit       = Gross profit − Rep commission ($) − Platform fee − Cust
   <li><b>2 Oct 2026:</b> Client acceptance: private accept page with order summary + terms, Stripe or Square payment links, rep-approved sending, Mark as paid.</li>
   <li><b>2 Oct 2026:</b> Projects changed to internal team work only (no client or invoice links), as requested.</li>
   <li><b>5 Oct 2026:</b> Projects upgraded with the Aurora team tracker features: Overview dashboard, My tasks with progress sliders and a Done button, Blocked status, Team view with workload, project cards. Same data and security rules as before. Aurora Promotions branding: AP logo in the top bar, sign-in and browser tab; white background with the logo's lavender as the accent colour.</li>
+  <li><b>2 Dec 2026:</b> Price Calculator added for every team member: net costs in, selling price out (40% unit and run margin, 20% fixed-cost margin, shipping at cost), with a price build-up and a margin comparison.</li>
 </ul>
 </article>
 </div>

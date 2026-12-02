@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Price Calculator · Aurora Promotions Dashboard</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700&family=Figtree:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="../assets/core.css">
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
+<script src="../firebase-config.js"></script>
+<script>window.PAGE={tool:"pricing",base:"../"}</script>
+<script src="../assets/core.js"></script>
+<script src="../assets/price-quote.js"></script>
+<style>
+/* Layout: net-cost inputs on the left, priced results on the right; stacks on phones.
+   A calculator only: nothing is read from or written to the database. All math is AuroraPricing.priceQuote. */
+.grid{display:grid;grid-template-columns:minmax(0,360px) minmax(0,1fr);gap:18px;align-items:start;margin-top:16px}
+@media (max-width:900px){.grid{grid-template-columns:minmax(0,1fr)}}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:16px 18px;min-width:0}
+.card h2{font-family:var(--f-display);font-size:16px;margin:0 0 12px}
+form.card{display:flex;flex-direction:column;gap:18px}
+fieldset{border:0;margin:0;padding:0;display:flex;flex-direction:column;gap:8px;min-width:0}
+legend{width:100%;padding:0;margin-bottom:8px;font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+legend b{float:right;color:var(--accent);letter-spacing:.04em}
+.row{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.row label{flex:1;min-width:0;font-weight:500}
+.row label small{display:block;color:var(--muted);font-size:12px;font-weight:400}
+.in{position:relative;width:136px;flex:none}
+.in.sm{width:96px}
+.in input{width:100%;background:var(--surface);border:1px solid var(--line-strong);border-radius:8px;padding:7px 10px 7px 24px;text-align:right;font-variant-numeric:tabular-nums}
+.in input.plain{padding-left:10px}
+.in input.pct{padding-left:10px;padding-right:26px}
+.in span{position:absolute;top:50%;transform:translateY(-50%);color:var(--muted);pointer-events:none}
+.in .pre{left:10px}.in .post{right:10px}
+.chips{display:flex;gap:4px;background:var(--surface-2);padding:3px;border-radius:9px;align-self:flex-start;flex-wrap:wrap}
+.chips button{border:0;background:transparent;padding:5px 12px;border-radius:7px;cursor:pointer;font-weight:600;color:var(--ink-2)}
+.chips button[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink)}
+.warn{margin:0;color:var(--warn);font-size:13px;font-weight:600}
+.btns{display:flex;gap:8px;flex-wrap:wrap}
+.results{display:flex;flex-direction:column;gap:18px;min-width:0}
+.kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+@media (max-width:680px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.kpi{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:14px;min-width:0}
+.kpi .k{font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.kpi .v{font-family:var(--f-display);font-size:24px;font-weight:700;margin-top:4px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.kpi .s{font-size:12px;color:var(--ink-2)}
+.kpi.main{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.kpi.main .k,.kpi.main .s{color:var(--accent-ink);opacity:.88}
+.good{color:var(--good-ink)}
+.scroll{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+th,td{padding:9px 10px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+th:first-child,td:first-child{text-align:left}
+thead th{font-size:11px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:var(--muted)}
+tr.strong td{font-weight:700}
+tr.top td{border-top:2px solid var(--line-strong)}
+.sel{background:var(--accent-soft)}
+.tag{display:inline-block;font-size:12px;font-weight:600;padding:1px 8px;border-radius:999px;background:var(--accent-soft);color:var(--ink)}
+.tag.none{background:transparent;border:1px solid var(--line-strong);color:var(--muted)}
+.formula{margin:14px 0 0;padding:0;list-style:none;display:grid;gap:4px;color:var(--muted);font-size:13px}
+.formula code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;color:var(--ink);white-space:normal}
+</style>
+</head><body>
+<main class="ap-wrap" id="page" hidden>
+  <h1 class="ap-h1">Price Calculator</h1>
+  <p class="ap-muted" style="margin:0;max-width:70ch">Enter net costs. Unit cost and run charges get 40% margin, setup and other fixed costs get 20%, and shipping is passed through with no margin.</p>
+  <div class="grid">
+    <form class="card" id="form" autocomplete="off">
+      <h2 style="margin:0">Net costs</h2>
+      <fieldset>
+        <legend>Quantity</legend>
+        <div class="row"><label for="qty">Quantity ordered</label>
+          <div class="in"><input id="qty" class="plain" type="number" inputmode="numeric" min="1" step="1"></div></div>
+      </fieldset>
+      <fieldset>
+        <legend>Per-unit costs <b id="lgUnit">40% margin</b></legend>
+        <div class="row"><label for="unitNet">Net unit cost</label>
+          <div class="in"><span class="pre">$</span><input id="unitNet" type="number" inputmode="decimal" min="0" step="0.01"></div></div>
+        <div class="row"><label for="runCharge">Net run charge / unit</label>
+          <div class="in"><span class="pre">$</span><input id="runCharge" type="number" inputmode="decimal" min="0" step="0.01"></div></div>
+        <div class="row"><label for="mUnit">Margin on unit &amp; run<small>Default 40% (÷ 0.6)</small></label>
+          <div class="in sm"><input id="mUnit" class="pct" type="number" inputmode="decimal" min="0" max="95" step="1"><span class="post">%</span></div></div>
+        <div class="chips" id="chips" role="group" aria-label="Unit and run margin"></div>
+      </fieldset>
+      <fieldset>
+        <legend>Fixed costs, whole order <b id="lgFixed">20% margin</b></legend>
+        <div class="row"><label for="setup">Net setup cost</label>
+          <div class="in"><span class="pre">$</span><input id="setup" type="number" inputmode="decimal" min="0" step="0.01"></div></div>
+        <div class="row"><label for="otherFixed">Other fixed costs<small>LTM, second setup, etc.</small></label>
+          <div class="in"><span class="pre">$</span><input id="otherFixed" type="number" inputmode="decimal" min="0" step="0.01"></div></div>
+        <div class="row"><label for="mFixed">Margin on fixed costs<small>Default 20% (÷ 0.8)</small></label>
+          <div class="in sm"><input id="mFixed" class="pct" type="number" inputmode="decimal" min="0" max="95" step="1"><span class="post">%</span></div></div>
+      </fieldset>
+      <fieldset>
+        <legend>Shipping, whole order <b>No margin</b></legend>
+        <div class="row"><label for="shipping">Shipping cost</label>
+          <div class="in"><span class="pre">$</span><input id="shipping" type="number" inputmode="decimal" min="0" step="0.01"></div></div>
+      </fieldset>
+      <p class="warn" id="warn" hidden>Margins are capped at 95%.</p>
+      <div class="btns">
+        <button class="ap-btn ap-small" type="button" id="example">Load example</button>
+        <button class="ap-btn ap-small" type="button" id="defaults">Reset margins</button>
+        <button class="ap-btn ap-small" type="button" id="clear">Clear all</button>
+      </div>
+    </form>
+    <div class="results">
+      <div class="kpis">
+        <div class="kpi main"><div class="k">Final unit price</div><div class="v" id="kUnit">$0.00</div><div class="s">incl. setup &amp; shipping</div></div>
+        <div class="kpi"><div class="k">Total price</div><div class="v" id="kTotal">$0.00</div><div class="s" id="kQty">0 units</div></div>
+        <div class="kpi"><div class="k">Overall margin</div><div class="v" id="kMargin">0%</div><div class="s">shipping excluded</div></div>
+        <div class="kpi"><div class="k">Margin amount</div><div class="v good" id="kMarginAmt">$0.00</div><div class="s">profit on order</div></div>
+      </div>
+      <section class="card">
+        <h2>Price build-up</h2>
+        <div class="scroll"><table>
+          <thead><tr><th>Item</th><th>Net cost</th><th>Margin</th><th>Sell price</th><th>Sell / unit</th><th>Order total</th></tr></thead>
+          <tbody id="build"></tbody>
+        </table></div>
+        <ul class="formula">
+          <li><code>Sell price = net cost ÷ (1 − margin)</code> 40% → ÷ 0.6, 20% → ÷ 0.8</li>
+          <li><code>Final unit price = unit sell + run sell + (setup sell + other fixed sell) ÷ qty + shipping ÷ qty</code></li>
+        </ul>
+      </section>
+      <section class="card">
+        <h2>Compare unit &amp; run margins</h2>
+        <p class="ap-note" id="cmpHint" style="margin:0 0 10px"></p>
+        <div class="scroll"><table>
+          <thead><tr id="head"></tr></thead>
+          <tbody id="cmp"></tbody>
+        </table></div>
+      </section>
+    </div>
+  </div>
+</main>
+<script>
+APP.ready.then(()=>{
+"use strict";
+const {priceQuote,MARGIN_OPTIONS,DEFAULT_UNIT_MARGIN}=window.AuroraPricing;
+const IDS=["qty","unitNet","runCharge","mUnit","setup","otherFixed","mFixed","shipping"];
+const EXAMPLE={qty:100,unitNet:2,runCharge:0.5,mUnit:40,setup:50,otherFixed:25,mFixed:20,shipping:40};
+const KEY="ap-price-calc-v1";
+const $=id=>document.getElementById(id);
+const fmt=(n,max)=>(isFinite(n)?n:0).toLocaleString("en-US",{style:"currency",currency:"USD",minimumFractionDigits:2,maximumFractionDigits:max});
+const money=n=>fmt(n,2),unit=n=>fmt(n,4);
+const pctTxt=n=>(isFinite(n)?Math.round(n*10)/10:0)+"%";
+// a margin box holds a percent; blank means "use the default" (priceQuote applies defaults and the 95% cap)
+const marginOf=id=>{const raw=$(id).value.trim();return raw===""?undefined:(parseFloat(raw)||0)/100};
+const quote=unitMargin=>priceQuote({qty:$("qty").value,unitNet:$("unitNet").value,runCharge:$("runCharge").value,setup:$("setup").value,
+  otherFixed:$("otherFixed").value,shipping:$("shipping").value,unitMargin:unitMargin===undefined?marginOf("mUnit"):unitMargin,fixedMargin:marginOf("mFixed")});
+
+function render(){
+  const r=quote(),q=r.qty;
+  $("warn").hidden=!(parseFloat($("mUnit").value)>95||parseFloat($("mFixed").value)>95);
+  $("kUnit").textContent=unit(r.finalUnitPrice);
+  $("kTotal").textContent=money(r.totalPrice);
+  $("kQty").textContent=q.toLocaleString("en-US")+(q===1?" unit":" units");
+  $("kMargin").textContent=pctTxt(r.overallMarginPct);
+  $("kMarginAmt").textContent=money(r.marginAmount);
+  $("lgUnit").textContent=pctTxt(r.unitMargin*100)+" margin";
+  $("lgFixed").textContent=pctTxt(r.fixedMargin*100)+" margin";
+  $("chips").innerHTML=MARGIN_OPTIONS.map(o=>`<button type="button" data-m="${o*100}" aria-pressed="${Math.abs(r.unitMargin-o)<1e-9}">${o*100}%</button>`).join("");
+  const tag=m=>m===null?'<span class="tag none">none</span>':`<span class="tag">${pctTxt(m*100)}</span>`;
+  const line=(label,netTxt,m,sellTxt,perUnit,total,cls)=>`<tr class="${cls||""}"><td>${label}</td><td>${netTxt}</td><td>${m===undefined?"":tag(m)}</td><td>${sellTxt}</td><td>${unit(perUnit)}</td><td>${money(total)}</td></tr>`;
+  $("build").innerHTML=
+    line("Unit cost",unit(r.net.unit)+" /unit",r.unitMargin,unit(r.sell.unit)+" /unit",r.sell.unit,r.sell.unit*q)+
+    line("Run charge",unit(r.net.run)+" /unit",r.unitMargin,unit(r.sell.run)+" /unit",r.sell.run,r.sell.run*q)+
+    line("Setup",money(r.net.setup),r.fixedMargin,money(r.sell.setup),r.sell.setup/q,r.sell.setup)+
+    line("Other fixed",money(r.net.otherFixed),r.fixedMargin,money(r.sell.otherFixed),r.sell.otherFixed/q,r.sell.otherFixed)+
+    line("Subtotal (before shipping)",money(r.costBeforeShipping),undefined,"",r.unitPriceBeforeShipping,r.priceBeforeShipping,"strong top")+
+    line("Shipping",money(r.net.shipping),null,money(r.sell.shipping),r.shippingPerUnit,r.sell.shipping)+
+    line("Total",money(r.costBeforeShipping+r.net.shipping),undefined,"",r.finalUnitPrice,r.totalPrice,"strong top");
+  $("cmpHint").textContent=`Fixed costs stay at ${pctTxt(r.fixedMargin*100)} margin in every column. Shipping has no margin.`;
+  const cols=MARGIN_OPTIONS.map(o=>[o,quote(o)]);
+  const sel=o=>Math.abs(r.unitMargin-o)<1e-9?' class="sel"':"";
+  $("head").innerHTML="<th>Unit &amp; run margin</th>"+cols.map(([o])=>`<th${sel(o)}>${o*100}%${o===DEFAULT_UNIT_MARGIN?" · standard":""}</th>`).join("");
+  const rows=[["Unit sell price",c=>unit(c.sell.unit)],["Run charge sell price",c=>unit(c.sell.run)],["Unit price before shipping",c=>unit(c.unitPriceBeforeShipping)],
+    ["Final unit price",c=>unit(c.finalUnitPrice),"strong top"],["Total price",c=>money(c.totalPrice),"strong"],["Margin amount",c=>money(c.marginAmount),"top"],["Overall margin",c=>pctTxt(c.overallMarginPct)]];
+  $("cmp").innerHTML=rows.map(([label,f,c])=>`<tr class="${c||""}"><td>${label}</td>${cols.map(([o,col])=>`<td${sel(o)}>${f(col)}</td>`).join("")}</tr>`).join("");
+  try{localStorage.setItem(KEY,JSON.stringify(Object.fromEntries(IDS.map(id=>[id,$(id).value]))))}catch(e){}
+}
+const fill=d=>IDS.forEach(id=>{$(id).value=d[id]??""});
+let saved=null;try{saved=JSON.parse(localStorage.getItem(KEY)||"null")}catch(e){}
+fill(saved&&typeof saved==="object"?saved:EXAMPLE);
+IDS.forEach(id=>$(id).addEventListener("input",render));
+$("form").addEventListener("submit",e=>e.preventDefault());
+$("chips").addEventListener("click",e=>{const b=e.target.closest("button");if(b){$("mUnit").value=b.dataset.m;render()}});
+$("example").onclick=()=>{fill(EXAMPLE);render()};
+$("defaults").onclick=()=>{$("mUnit").value=40;$("mFixed").value=20;render()};
+$("clear").onclick=()=>{fill({mUnit:40,mFixed:20});render();$("qty").focus()};
+$("page").hidden=false;render();
+});
+</script>
+</body></html>

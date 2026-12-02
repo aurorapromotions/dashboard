@@ -11,6 +11,8 @@ const TOOLS=[
   {k:"clients",l:"Clients & Seasons",href:"clients/",desc:"Your clients, seasonal outreach (golf, holidays…) with catalog links, and follow-up reminders.",ready:true},
   {k:"acceptance",l:"Order Acceptance",href:"acceptance/",desc:"Terms & Conditions (versioned, printable). Next: clients accept orders online with the invoice.",ready:true},
   {k:"projects",l:"Projects",href:"projects/",desc:"Internal team projects and tasks: assign work, due dates and progress.",ready:true},
+  // everyone:true = every active team member can use it; it has no access setting on the Team & Access page
+  {k:"pricing",l:"Price Calculator",href:"price-calculator/",desc:"Price an order from net costs: 40% margin on unit and run charges, 20% on setup, shipping at cost.",ready:true,everyone:true},
   {k:"handbook",l:"Handbook",href:"handbook/",desc:"How the dashboard works, how to change it, move it to your own website, or rebuild it.",ready:true,readOnly:true},
 ];
 const LEVELS={none:"No access",limited:"Limited",full:"Full"};
@@ -31,7 +33,7 @@ if(isLocal){
 }
 
 const APP={OWNER,TOOLS,LEVELS,LEVEL_HELP,page:PAGE,member:null,isAdmin:false,demo:!!demoRole,fs:null,auth:null,esc,
-  level(tool){if(!APP.member)return "none";if(APP.isAdmin)return "full";return (APP.member.access||{})[tool]||"none"},
+  level(tool){if(!APP.member)return "none";if(APP.isAdmin)return "full";if((TOOLS.find(t=>t.k===tool)||{}).everyone)return "full";return (APP.member.access||{})[tool]||"none"},
   roleLabel(m){if(!m)return "";if(m.role==="admin")return "Admin";return Object.values(m.access||{}).includes("full")?"Team lead":"Member"},
   toast(msg){const t=document.createElement("div");t.className="ap-toast";t.setAttribute("role","status");t.textContent=msg;document.body.appendChild(t);setTimeout(()=>t.remove(),3000)},
 };

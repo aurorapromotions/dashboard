@@ -58,7 +58,7 @@ legend{font-weight:700;font-size:13px;padding:0 6px}
 APP.ready.then(()=>{
 "use strict";
 const esc=APP.esc,db=APP.fs,$=s=>document.querySelector(s);
-const TOOLS=APP.TOOLS,me=APP.member.email;
+const TOOLS=APP.TOOLS.filter(t=>!t.everyone),me=APP.member.email; // tools open to everyone need no access setting
 let PEOPLE=[];
 
 function levelPill(m,k){
