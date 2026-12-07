@@ -64,9 +64,10 @@ function world() {
         return res(404, {});
       }
       assert(o.headers.Authorization === 'Bearer tok');
-      if (url.endsWith(':commit')) { body.writes.forEach(w => { const k = fromFsName(w.update.name); const cur = db[k] || {}; if (w.updateMask) w.updateMask.fieldPaths.forEach(f => cur[f] = w.update.fields[f]); else Object.keys(cur).forEach(f => delete cur[f]), Object.assign(cur, w.update.fields); db[k] = cur; }); return res(200, {}); }
+      if (url.endsWith(':commit')) { body.writes.forEach(w => { if (w.delete) { delete db[fromFsName(w.delete)]; return; } const k = fromFsName(w.update.name); const cur = db[k] || {}; if (w.updateMask) w.updateMask.fieldPaths.forEach(f => cur[f] = w.update.fields[f]); else Object.keys(cur).forEach(f => delete cur[f]), Object.assign(cur, w.update.fields); db[k] = cur; }); return res(200, {}); }
       if (url.endsWith(':batchGet')) return res(200, body.documents.map(n => db[fromFsName(n)] ? { found: { name: n, fields: db[fromFsName(n)] } } : { missing: n }));
-      if (url.endsWith(':runQuery')) { const v = body.structuredQuery.where.fieldFilter.value.stringValue; return res(200, Object.keys(db).filter(k => k.startsWith('salesEvents/') && db[k].leadKey.stringValue === v).map(k => ({ document: { fields: db[k] } }))); }
+      if (url.endsWith(':runQuery')) { const sq = body.structuredQuery, c = sq.from[0].collectionId, v = sq.where && sq.where.fieldFilter.value.stringValue;
+        return res(200, Object.keys(db).filter(k => k.startsWith(c + '/') && (!sq.where || db[k].leadKey.stringValue === v)).map(k => ({ document: { name: 'projects/p/databases/(default)/documents/' + k, fields: db[k] } }))); }
       return res(404, {});
     }
   };
@@ -122,4 +123,17 @@ assert.strictEqual(w.get('salesLeads/ann@acme.com').followups, 1);
 // resetSync + full rerun: same totals
 w.sandbox.resetSync(); w.sandbox.syncNow();
 assert.strictEqual(w.get('salesLeads/cara@shop.com').replies, 1);
+// marking a supplier "not a lead" in the dashboard removes them and keeps them out
+const evCount = () => Object.keys(w.db).filter(k => k.startsWith('salesEvents/')).length;
+const before = evCount();
+w.db['settings/performance'].notLeads = { arrayValue: { values: [{ stringValue: 'acme.com' }, { stringValue: '+19055557777' }] } };
+w.sandbox.syncNow();
+assert(!w.get('salesLeads/ann@acme.com'), 'ann removed');
+assert(!w.get('salesLeads/+19055557777'), 'dan (phone) removed');
+assert(!w.get('salesEvents/gm_m1') && !w.get('salesEvents/ghl_g5'), 'their messages removed');
+assert.strictEqual(evCount(), before - 4);
+assert(w.get('salesLeads/bob@client.ca'), 'others kept');
+w.sandbox.resetSync(); w.sandbox.syncNow();
+assert(!w.get('salesLeads/ann@acme.com') && !w.get('salesLeads/+19055557777'), 'stay out after a full re-read');
+assert(w.get('settings/performance').sync.ok);
 console.log('sales-sync: all checks passed (' + n + ' events, ' + Object.keys(w.db).filter(k => k.startsWith('salesLeads/')).length + ' leads)');

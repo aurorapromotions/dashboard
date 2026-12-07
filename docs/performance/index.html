@@ -164,7 +164,15 @@ const DEF={
   ],
   people:{},targets:{},
 };
-let SET=structuredClone(DEF),NAMES={},MEMBERS=[],ACT=[],LEADS=[],EVENTS=[];
+let SET=structuredClone(DEF),NAMES={},MEMBERS=[],ACT=[],LEADS=[],EVENTS=[],RAW_LEADS=[],RAW_EVENTS=[];
+// "Not leads" (suppliers, team members on other addresses…): hidden here at once; the Sales Sync helper
+// skips them from then on and deletes what it already saved. Entries are emails, +phones or domains.
+const FREE_MAIL=/^(gmail|googlemail|yahoo|ymail|hotmail|outlook|live|msn|icloud|me|aol|proton|protonmail|gmx|rogers|bell|shaw|telus|sympatico)\./;
+function isNotLead(key){
+  key=String(key||"").toLowerCase();const dom=key.split("@")[1]||"";
+  return (SET.notLeads||[]).some(x=>x===key||(dom&&(x===dom||x==="@"+dom)));
+}
+function applyNotLeads(){LEADS=RAW_LEADS.filter(l=>!isNotLead(l._id));EVENTS=RAW_EVENTS.filter(e=>!isNotLead(e.leadKey))}
 let loaded={set:false,act:false},denied=false;
 const ui={view:"log",period:"week"};
 try{Object.assign(ui,JSON.parse(localStorage.getItem("perf-ui")||"{}"))}catch(e){}
@@ -472,12 +480,22 @@ function renderSales(){
 }
 async function openLead(id){
   const l=LEADS.find(x=>x._id===id);if(!l)return;
+  const dom=(String(l._id).split("@")[1]||"").toLowerCase();
   const close=drawer(esc(l.name||l.email||l.phone),`<div class="fg">
       <label class="ap-field"><span>Email</span><div class="ro">${esc(l.email||"—")}</div></label><label class="ap-field"><span>Phone</span><div class="ro">${esc(l.phone||"—")}</div></label>
       <label class="ap-field"><span>Source</span><div class="ro">${esc(l.source||"Email")}</div></label><label class="ap-field"><span>Came in</span><div class="ro">${!l.firstInAt&&l.knownBefore?"Existing contact (before tracking began)":fmtDT(l.firstInAt)}</div></label>
       <label class="ap-field"><span>First response</span><div class="ro">${l.firstResponseAt?`${fmtDT(l.firstResponseAt)} (${hours(new Date(l.firstResponseAt)-new Date(l.firstInAt))})`:"Not yet"}</div></label></div>
-    <fieldset><legend>Timeline</legend><div class="tl" id="lead-tl"><div class="hint">Loading…</div></div></fieldset>`,'<button class="ap-btn" id="ld-close">Close</button>');
+    <fieldset><legend>Timeline</legend><div class="tl" id="lead-tl"><div class="hint">Loading…</div></div></fieldset>
+    ${FULL?`<fieldset><legend>Not a client or lead?</legend><p class="hint" style="margin:0 0 8px">Suppliers, team members and others: remove them from the sales numbers. Undo any time in Settings → Not leads.</p>
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="ap-btn ap-small" id="nl-one">Not a lead: just ${esc(l._id)}</button>
+      ${dom&&!FREE_MAIL.test(dom)?`<button class="ap-btn ap-small" id="nl-dom">Not a lead: everyone @${esc(dom)}</button>`:""}</div></fieldset>`:""}`,'<button class="ap-btn" id="ld-close">Close</button>');
   $("#ld-close").onclick=close;
+  const mark=async v=>{
+    try{await db.doc("settings/performance").set({notLeads:[...new Set([...(SET.notLeads||[]),v])]},{merge:true});close();APP.toast(`Removed ${v} from sales tracking`)}
+    catch(x){APP.toast(err(x))}
+  };
+  if($("#nl-one"))$("#nl-one").onclick=()=>mark(l._id);
+  if($("#nl-dom"))$("#nl-dom").onclick=()=>mark(dom);
   try{
     let q=db.collection("salesEvents").where("leadKey","==",l._id);if(!FULL)q=q.where("owner","==",me);
     const snap=await q.get();const ev=snap.docs.map(d=>d.data()).sort((a,b)=>String(a.at).localeCompare(String(b.at)));
@@ -501,7 +519,9 @@ function renderSettings(){
       ${APP.isAdmin?`<p style="margin:12px 0 0"><a class="ap-btn ap-small" href="../team/">+ Add a new team member</a> <span class="hint">Add them on Team &amp; Access, then choose their department here (or right there in the form).</span></p>`:""}</div>
     <div class="card"><h2>Sales tracking</h2><p class="hint" style="margin:0 0 8px">Gmail and GoHighLevel activity is credited to the person with this email.</p>
       <label class="ap-field"><span>Sales mailbox</span><input id="s-mailbox" type="email" value="${esc(draft.salesMailbox)}"></label>
-      <label class="ap-field" style="margin-top:10px"><span>First-response target in hours (optional)</span><input id="s-resp" type="number" min="0" step="0.5" value="${esc(draft.responseTargetHours)}" placeholder="e.g. 1"></label></div>
+      <label class="ap-field" style="margin-top:10px"><span>First-response target in hours (optional)</span><input id="s-resp" type="number" min="0" step="0.5" value="${esc(draft.responseTargetHours)}" placeholder="e.g. 1"></label>
+      <label class="ap-field" style="margin-top:10px"><span>Not leads: suppliers, team members, others (one per line)</span><textarea id="s-notleads" rows="5" placeholder="supplier.com&#10;rep@vendor.ca">${esc((draft.notLeads||[]).join("\n"))}</textarea></label>
+      <p class="hint" style="margin:4px 0 0">An email removes one person; a domain (like <code>supplier.com</code>) removes everyone there. Anyone @${esc(String(draft.salesMailbox).split("@")[1]||"aurorapromotions.ca")} is always skipped. Quicker: click a lead on the Sales tab → "Not a lead".</p></div>
     <div class="card" style="grid-column:1/-1"><h2>Departments, activity types and targets</h2><p class="hint" style="margin:0">Types and platforms are what people pick from when they log. Targets are optional and can be added any time.</p>
       ${draft.departments.map((d,i)=>`<div class="dept" data-dept="${i}">
         <div class="row"><label class="ap-field" style="flex:1;min-width:160px"><span>Department name</span><input data-dname="${i}" value="${esc(d.name)}"></label>
@@ -525,6 +545,7 @@ function readSettings(){
   const el=$("#v-settings");if(!draft||!el.querySelector("#s-save"))return;
   draft.salesMailbox=($("#s-mailbox").value||"").trim().toLowerCase();
   draft.responseTargetHours=$("#s-resp").value;
+  draft.notLeads=[...new Set(($("#s-notleads").value||"").split(/[\n,;]+/).map(x=>x.trim().toLowerCase().replace(/^@/,"")).filter(Boolean))];
   el.querySelectorAll("[data-person-dept]").forEach(s=>{if(s.value)draft.people[s.dataset.personDept]=s.value;else delete draft.people[s.dataset.personDept]});
   draft.departments.forEach((d,i)=>{
     const lines=sel=>[...new Set((el.querySelector(sel)||{value:""}).value.split("\n").map(x=>x.trim()).filter(Boolean))];
@@ -553,7 +574,7 @@ async function saveSettings(){
   if(draft.salesMailbox&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(draft.salesMailbox)){$("#s-msg").textContent="The sales mailbox doesn't look like an email address.";return}
   const ids=new Set(draft.departments.map(d=>d.id));Object.keys(draft.targets).forEach(k=>{if(!ids.has(k))delete draft.targets[k]});
   try{await db.doc("settings/performance").set({departments:draft.departments,people:draft.people,targets:draft.targets,salesMailbox:draft.salesMailbox,
-      responseTargetHours:draft.responseTargetHours===""?"":Math.max(0,+draft.responseTargetHours||0),updatedAt:new Date().toISOString(),updatedBy:me,
+      responseTargetHours:draft.responseTargetHours===""?"":Math.max(0,+draft.responseTargetHours||0),notLeads:draft.notLeads||[],updatedAt:new Date().toISOString(),updatedBy:me,
       ...(SET.sync?{sync:SET.sync}:{})});
     draft=null;document.activeElement.blur();APP.toast("Settings saved")}
   catch(x){$("#s-msg").textContent=err(x)}
@@ -600,7 +621,9 @@ db.doc("settings/performance").onSnapshot(s=>{
   SET={salesMailbox:d.salesMailbox||DEF.salesMailbox,responseTargetHours:d.responseTargetHours??"",
     departments:(Array.isArray(d.departments)&&d.departments.length?d.departments:DEF.departments).map(normDept),
     people:d.people&&typeof d.people==="object"?d.people:{},targets:d.targets&&typeof d.targets==="object"?d.targets:{},
-    sync:d.sync&&typeof d.sync==="object"?d.sync:null};
+    sync:d.sync&&typeof d.sync==="object"?d.sync:null,
+    notLeads:Array.isArray(d.notLeads)?d.notLeads.map(x=>String(x).toLowerCase()):[]};
+  applyNotLeads();
   loaded.set=true;refresh();
 },onErr);
 // managers load the last 120 days of everyone's activity; everyone else only ever loads their own
@@ -609,9 +632,9 @@ const since=(()=>{const d=new Date();d.setDate(d.getDate()-120);return dayKey(d)
   ACT=snap.docs.map(d=>Object.assign({},d.data(),{_id:d.id}));loaded.act=true;refresh();
 },onErr);
 // sales tracking (written only by the connector): managers see all, the mailbox owner sees their own
-(FULL?db.collection("salesLeads"):db.collection("salesLeads").where("owner","==",me)).onSnapshot(snap=>{LEADS=snap.docs.map(d=>Object.assign({},d.data(),{_id:d.id}));refresh()},()=>{});
+(FULL?db.collection("salesLeads"):db.collection("salesLeads").where("owner","==",me)).onSnapshot(snap=>{RAW_LEADS=snap.docs.map(d=>Object.assign({},d.data(),{_id:d.id}));applyNotLeads();refresh()},()=>{});
 const evSince=(()=>{const d=new Date();d.setDate(d.getDate()-120);return d.toISOString()})();
-(FULL?db.collection("salesEvents").where("at",">=",evSince):db.collection("salesEvents").where("owner","==",me)).onSnapshot(snap=>{EVENTS=snap.docs.map(d=>d.data());refresh()},()=>{});
+(FULL?db.collection("salesEvents").where("at",">=",evSince):db.collection("salesEvents").where("owner","==",me)).onSnapshot(snap=>{RAW_EVENTS=snap.docs.map(d=>d.data());applyNotLeads();refresh()},()=>{});
 $("#page").hidden=false;render();
 });
 </script>

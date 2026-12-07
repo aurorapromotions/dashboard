@@ -6,8 +6,10 @@
  *
  * Setup (once): Project Settings → Script Properties → add GHL_KEY and GHL_LOCATION_ID
  * (optional: Gmail works without them), then choose "setup" above and click Run.
- * Optional properties: IGNORE (comma list of emails or domains that are never leads,
- * e.g. suppliers), OWNER (defaults to this account's email).
+ * Suppliers and other non-leads: mark them in the dashboard (lead → "Not a lead", or
+ * Team Performance → Settings → "Not leads"). Read on every run from settings/performance.notLeads;
+ * those people are skipped and anything already saved for them is removed.
+ * Optional properties: IGNORE (same idea, comma list), OWNER (defaults to this account's email).
  *
  * Reads only. Never sends, changes or deletes email, messages or contacts.
  * Writes: salesLeads/{key}, salesEvents/{id}, settings/performance.sync (status line).
@@ -64,6 +66,8 @@ function syncNow() {
     res.gmail = safe_(function () { return syncGmail_(ctx, batch); });
     res.ghl = (ctx.ghlKey && ctx.ghlLocation) ? safe_(function () { return syncGhl_(ctx, batch); }) : { ok: true, off: true, msg: 'not set up' };
     var saved = safe_(function () { return save_(ctx, batch); });
+    var cleaned = safe_(function () { return cleanNotLeads_(ctx); });
+    if (cleaned.msg) saved.msg += ' · ' + cleaned.msg;
     // cursors move only after everything is saved
     if (saved.ok) Object.keys(ctx.next).forEach(function (k) { ctx.props.setProperty(k, String(ctx.next[k])); });
     status.gmail = res.gmail; status.ghl = res.ghl; status.saved = saved;
@@ -83,8 +87,41 @@ function context_() {
     props: props, p: p, owner: owner, domain: owner.split('@')[1],
     started: Date.now(), leadStart: +p.leadStart, next: {},
     ghlKey: (p.GHL_KEY || '').trim(), ghlLocation: (p.GHL_LOCATION_ID || '').trim(),
-    ignore: (p.IGNORE || '').split(/[\s,;]+/).map(lc_).filter(String)
+    ignore: (p.IGNORE || '').split(/[\s,;]+/).map(lc_).filter(String).concat(notLeads_())
   };
+}
+
+/** The dashboard's "Not leads" list (suppliers, team members on other addresses…). */
+function notLeads_() {
+  try {
+    var s = fsGetMany_(['settings/performance'])['settings/performance'] || {};
+    return (Array.isArray(s.notLeads) ? s.notLeads : []).map(lc_).filter(String);
+  } catch (e) { return []; }
+}
+
+/** Is this lead key (email or +phone) on a not-a-lead list? */
+function ignoredKey_(ctx, key) {
+  key = lc_(key);
+  if (key.indexOf('@') > 0) return skipAddr_(ctx, key);
+  return ctx.ignore.indexOf(key) >= 0;
+}
+
+/** When the list changes, remove leads (and their messages) that are now on it. */
+function cleanNotLeads_(ctx) {
+  var sig = ctx.ignore.slice().sort().join(',');
+  if (ctx.p.notLeadsSig === sig) return { ok: true, msg: '' };
+  var res = fs_('post', base_() + ':runQuery', { structuredQuery: { from: [{ collectionId: 'salesLeads' }], select: { fields: [{ fieldPath: 'email' }] } } });
+  var keys = (Array.isArray(res) ? res : []).filter(function (x) { return x.document; })
+    .map(function (x) { return x.document.name.split('/documents/salesLeads/')[1]; })
+    .filter(function (k) { return ignoredKey_(ctx, k); });
+  var writes = [];
+  keys.forEach(function (k) {
+    writes.push({ delete: docName_('salesLeads/' + k) });
+    fsQueryEventIds_(k).forEach(function (id) { writes.push({ delete: docName_('salesEvents/' + id) }); });
+  });
+  fsCommit_(writes);
+  ctx.props.setProperty('notLeadsSig', sig);
+  return { ok: true, msg: keys.length ? 'removed ' + keys.length + ' not-a-lead contacts' : '' };
 }
 
 function outOfTime_(ctx) { return Date.now() - ctx.started > CFG.maxRunMs; }
@@ -291,7 +328,7 @@ function save_(ctx, batch) {
   // 1) drop events already saved (runs overlap on purpose, so this keeps counts exact)
   var seen = {}, evs = batch.events.filter(function (e) { if (seen[e.id]) return false; seen[e.id] = 1; return true; });
   var existing = fsGetMany_(evs.map(function (e) { return 'salesEvents/' + e.id; }));
-  evs = evs.filter(function (e) { return !existing['salesEvents/' + e.id]; });
+  evs = evs.filter(function (e) { return !existing['salesEvents/' + e.id] && !ignoredKey_(ctx, e.key); });
   if (!evs.length) return { ok: true, msg: 'nothing new' };
   // 2) current leads + their stored events
   var keys = Object.keys(evs.reduce(function (o, e) { o[e.key] = 1; return o; }, {}));
@@ -401,6 +438,11 @@ function fsGetMany_(paths) {
 function fsQueryEvents_(key) {
   var res = fs_('post', base_() + ':runQuery', { structuredQuery: { from: [{ collectionId: 'salesEvents' }], where: { fieldFilter: { field: { fieldPath: 'leadKey' }, op: 'EQUAL', value: { stringValue: key } } } } });
   return (Array.isArray(res) ? res : []).filter(function (x) { return x.document; }).map(function (x) { return fromFs_({ mapValue: { fields: x.document.fields || {} } }); });
+}
+
+function fsQueryEventIds_(key) {
+  var res = fs_('post', base_() + ':runQuery', { structuredQuery: { from: [{ collectionId: 'salesEvents' }], select: { fields: [{ fieldPath: 'leadKey' }] }, where: { fieldFilter: { field: { fieldPath: 'leadKey' }, op: 'EQUAL', value: { stringValue: key } } } } });
+  return (Array.isArray(res) ? res : []).filter(function (x) { return x.document; }).map(function (x) { return x.document.name.split('/documents/salesEvents/')[1]; });
 }
 
 function toFs_(v) {
