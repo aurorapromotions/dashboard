@@ -210,12 +210,12 @@ legend{font-weight:700;font-size:13px;padding:0 6px}
       <div class="field" style="flex:0 1 150px"><label for="o-rep">Sales rep</label><select id="o-rep"></select></div>
       <div class="field" style="flex:0 0 auto"><span class="lbl">View</span><div class="seg" id="o-view"><button data-v="orders" aria-pressed="true">By order</button><button data-v="lines" aria-pressed="false">By product line</button></div></div>
       <div class="spacer"></div>
-      <button class="btn" id="btn-import">Import CSV</button>
-      <input type="file" id="file-import" accept=".csv,text/csv" hidden>
+      <button class="btn" id="btn-import">Import Excel / CSV</button>
+      <input type="file" id="file-import" accept=".xlsx,.xls,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden>
       <button class="btn" id="btn-export">Export CSV</button>
     </div>
     <div class="card" style="padding:0"><div class="tbl-wrap" style="margin:0"><table id="orders-tbl"></table></div></div>
-    <p class="note" style="margin-top:10px">One row in your sheet = one product line. Lines that share an Invoice # count as one order. Import accepts a CSV downloaded from Google Sheets (File → Download → CSV); columns are matched by header name.</p>
+    <p class="note" style="margin-top:10px">One row in your sheet = one product line. Lines that share an Invoice # count as one order. Import accepts your Excel sheet (.xlsx) or a CSV from Google Sheets; columns are matched by header name, and lines already in Sales Navigator (same Invoice #, product and quantity) are skipped, so re-importing the whole sheet only adds the new orders.</p>
   </section>
 
   <!-- SETTINGS -->
@@ -821,8 +821,23 @@ const norm=s=>String(s||"").toLowerCase().replace(/[^a-z0-9#%$]/g,"");
 function toISO(v){v=String(v||"").trim();if(!v)return "";if(/^\d{4}-\d{2}-\d{2}/.test(v))return v.slice(0,10);
   const m=v.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})$/);if(m){let y=+m[3];if(y<100)y+=2000;return `${y}-${m[1].padStart(2,"0")}-${m[2].padStart(2,"0")}`}
   const d=new Date(v);return isNaN(d)?"":d.toISOString().slice(0,10)}
+// Excel: SheetJS is loaded only when someone imports an .xlsx file
+let xlsxLib=null;
+function loadXlsx(){return xlsxLib||(xlsxLib=new Promise((ok,no)=>{const sc=document.createElement("script");
+  sc.src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js";sc.onload=()=>ok(window.XLSX);sc.onerror=()=>{xlsxLib=null;no(new Error("xlsx"))};document.head.appendChild(sc)}))}
+async function readXlsx(file){
+  const X=await loadXlsx();const wb=X.read(await file.arrayBuffer(),{cellDates:true});
+  const cell=v=>v instanceof Date?new Date(v.getTime()+12*36e5).toISOString().slice(0,10):v==null?"":String(v);
+  // first sheet that has the header row
+  for(const n of wb.SheetNames){const rows=X.utils.sheet_to_json(wb.Sheets[n],{header:1,raw:true,defval:""}).map(r=>r.map(cell));
+    if(rows.some(r=>r.some(c=>["invoice#","order#","po#","orderdate"].includes(norm(c)))))return rows}
+  return []
+}
+const lineKey=o=>[norm(o.orderNumber),norm(o.productName),num(o.quantity)].join("|");
 async function importCSV(file){
-  const rows=parseCSV(await file.text());
+  let rows;
+  if(/\.xlsx?$/i.test(file.name)){try{rows=await readXlsx(file)}catch(e){toast("Couldn't read that Excel file. Try File → Download → CSV and import the CSV.");return}}
+  else rows=parseCSV(await file.text());
   const hi=rows.findIndex(r=>r.some(c=>["invoice#","order#","po#","orderdate"].includes(norm(c))));
   if(hi<0){toast("Couldn't find the header row (looking for “Invoice #” or “Order Date”).");return}
   const hdr=rows[hi].map(norm);const idx=name=>hdr.indexOf(norm(name));
@@ -832,7 +847,7 @@ async function importCSV(file){
   const iTotal=idx("Customer Total Price (all-in)");const iRep=idx("Sales Rep")>=0?idx("Sales Rep"):idx("Rep");
   const recs=[];
   for(const r of rows.slice(hi+1)){if(!r.some(c=>String(c).trim()))continue;const o={};
-    for(const [k,i] of Object.entries(map)){const f=FK[k];const v=(r[i]??"").trim();if(!v||(f&&f.t==="calc"))continue;
+    for(const [k,i] of Object.entries(map)){const f=FK[k];let v=String(r[i]??"").replace(/\r\n?/g,"\n").trim();if(!(f&&f.t==="area"))v=v.replace(/\s*\n\s*/g," ");if(!v||(f&&f.t==="calc"))continue;
       if(NUMERIC.has(k))o[k]=num(v);else if(f&&f.t==="date")o[k]=toISO(v);else o[k]=v}
     if(oldExtra.length){const x=oldExtra.reduce((s,i)=>s+num(r[i]),0);if(x)o.otherCosts=num(o.otherCosts)+x}
     if(!has(o.customerUnitPrice)&&iTotal>=0&&num(r[iTotal])&&num(o.quantity))o.customerUnitPrice=Math.round(num(r[iTotal])/num(o.quantity)*10000)/10000;
@@ -842,8 +857,14 @@ async function importCSV(file){
     ["platformFeeType"].forEach(k=>{if(o[k]&&!["$","%"].includes(o[k]))o[k]=/%|pct|percent/i.test(o[k])?"%":"$"});
     if(Object.keys(o).length<2)continue;o.importedAt=new Date().toISOString();recs.push(o)}
   if(!recs.length){toast("No order rows found under the header.");return}
+  // skip lines that are already here (same Invoice #, product and quantity)
+  const have=new Set(ORDERS.map(lineKey)),fresh=recs.filter(o=>!o.orderNumber||!have.has(lineKey(o))),dup=recs.length-fresh.length;
+  if(!fresh.length){toast(`Nothing new: all ${recs.length} product lines are already in Sales Navigator.`);return}
+  const nOrders=uniqOrders(fresh.map((o,i)=>({...o,_id:"i"+i})));
+  if(!confirm(`Add ${fresh.length} new product line${fresh.length===1?"":"s"} (${nOrders} order${nOrders===1?"":"s"})?`+(dup?`\n\n${dup} line${dup===1?" is":"s are"} already in Sales Navigator and will be skipped.`:"")))return;
+  recs.length=0;recs.push(...fresh);
   let ok=0;for(const o of recs){try{await saveLine(null,o);ok++}catch(e){toast(errMsg(e));break}}
-  toast(`Imported ${ok} product lines (${uniqOrders(recs.map((o,i)=>({...o,_id:"i"+i})))} orders)`);
+  toast(`Imported ${ok} product lines (${uniqOrders(recs.map((o,i)=>({...o,_id:"i"+i})))} orders)`+(dup?` · ${dup} already there, skipped`:""));
 }
 function csvCell(v){v=v==null?"":String(v);return /[",\n\r]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v}
 async function exportCSV(){
