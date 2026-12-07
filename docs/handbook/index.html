@@ -70,6 +70,7 @@
 <table><thead><tr><th>Tool</th><th>What it does</th><th>Status</th></tr></thead><tbody>
 <tr><td><b>Sales Navigator</b></td><td>Order log and sales dashboard: sales, gross and net profit by year, month, sales rep and customer.</td><td>Live</td></tr>
 <tr><td><b>Team &amp; Access</b></td><td>Admins add people, choose how they sign in and which tools they can use.</td><td>Live</td></tr>
+<tr><td><b>Team Performance</b></td><td>Everyone logs their daily work (posts, designs, campaigns, calls…) and sees only their own results; managers see every department. Sales activity from the sales mailbox (Gmail) and GoHighLevel is added automatically once the connector is set up.</td><td>Live (sales connector: next step)</td></tr>
 <tr><td><b>Price Calculator</b></td><td>Prices an order from net costs (40% margin on unit and run charges, 20% on setup and other fixed costs, shipping at cost). Open to every team member; saves nothing.</td><td>Live</td></tr>
 <tr><td><b>Handbook</b></td><td>This page.</td><td>Live</td></tr>
 <tr><td><b>Projects</b></td><td>Internal team projects and tasks: assignments, due dates, progress and comments (not linked to clients).</td><td>Live</td></tr>
@@ -178,6 +179,18 @@ Net profit       = Gross profit − Rep commission ($) − Platform fee − Cust
   <li><b>Final unit price</b> = unit sell + run sell + (setup sell + other fixed sell) ÷ quantity + shipping ÷ quantity. A blank or 0 quantity counts as 1; blank or negative costs count as 0; margins are capped at 95%.</li>
 </ul>
 <p>The formula lives in one file, <code>docs/assets/price-quote.js</code>; the page only displays it.</p>
+
+<h3 id="performance">Team Performance</h3>
+<p>Tracks each department's daily work. <b>Departments</b> (Sales, Social Media, Marketing, Design to start; add more any time) each have their own <b>activity types</b> (e.g. Image post, Video / reel, Blog post) and <b>platforms</b> (Facebook, Instagram, LinkedIn, YouTube, Pinterest, TikTok, Website blog…), all editable in Team Performance → Settings.</p>
+<ul>
+  <li><b>Who's in which department:</b> chosen in Team Performance → Settings, or in the person's form on Team &amp; Access ("Department"). To add a new person, add them on Team &amp; Access as usual and pick their department.</li>
+  <li><b>Access:</b> every team member automatically has <i>Limited</i> (default): they log their own work and see <b>only their own</b> numbers. <i>Full</i> (admins, or anyone you give Full on Team &amp; Access) sees every department and person, and changes Settings. Set someone to "No access" to leave them out.</li>
+  <li><b>Logging:</b> type, where (platform), date, how many, a title, an optional link and notes. People can correct their own entries but not delete them; Full users can delete.</li>
+  <li><b>Numbers:</b> totals by type and platform for today / this week (Monday to today) / this month / last 30 days, active days, a streak (weekdays in a row with something logged) and the last 14 days. The home page shows "Your log today" to everyone in a department.</li>
+  <li><b>Targets</b> (optional): per department, e.g. "3 Video / reel on Instagram per week", per person. Progress counts the current week or month.</li>
+  <li><b>Sales tracking:</b> everything that happens in the sales mailbox (set in Settings, <code>jessica@aurorapromotions.ca</code>) and in GoHighLevel is credited to that person: new leads (any new sender, website forms, GHL forms), time to first response, follow-up emails and SMS, automated GHL emails (shown separately), client replies, and a "Needs a reply" list. This data is written by a small background <b>connector</b> that checks Gmail and GoHighLevel every few minutes; until it's connected the Sales tab says "Not connected yet". The mailbox owner sees their own sales numbers; Full users see all.</li>
+</ul>
+<p><b>One-time setup:</b> Team Performance needs the current <code>firestore.rules</code> published in the Firebase console (Firestore Database → Rules → paste the whole file → Publish). Until then the page shows "One-time setup needed".</p>
 
 <h2 id="clients">7. Clients &amp; Seasons</h2>
 <p>For now the dashboard focuses on <b>existing clients</b>: every 1.5–2 months there is a new season (golf, holidays, back to school…), and each rep reaches out to their clients with the season's catalog link from the Aurora website, then follows up.</p>
@@ -339,6 +352,7 @@ Net profit       = Gross profit − Rep commission ($) − Platform fee − Cust
   <li><b>2 Oct 2026:</b> Client acceptance: private accept page with order summary + terms, Stripe or Square payment links, rep-approved sending, Mark as paid.</li>
   <li><b>2 Oct 2026:</b> Projects changed to internal team work only (no client or invoice links), as requested.</li>
   <li><b>5 Oct 2026:</b> Projects upgraded with the Aurora team tracker features: Overview dashboard, My tasks with progress sliders and a Done button, Blocked status, Team view with workload, project cards. Same data and security rules as before. Aurora Promotions branding: AP logo in the top bar, sign-in and browser tab; white background with the logo's lavender as the accent colour.</li>
+  <li><b>7 Dec 2026:</b> Team Performance: departments, daily activity logging for everyone (own numbers only), team and department views for managers, optional targets, and a Sales view ready for automatic tracking of jessica@ (Gmail) and GoHighLevel.</li>
   <li><b>2 Dec 2026:</b> Price Calculator added for every team member: net costs in, selling price out (40% unit and run margin, 20% fixed-cost margin, shipping at cost), with a price build-up and a margin comparison.</li>
 </ul>
 </article>

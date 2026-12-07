@@ -1,0 +1,608 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Team Performance · Aurora Promotions Dashboard</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700&family=Figtree:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="../assets/core.css">
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
+<script src="../firebase-config.js"></script>
+<script>window.PAGE={tool:"performance",base:"../"}</script>
+<script src="../assets/core.js"></script>
+<style>
+/* Layout: title row, period picker + tabs, then one of: Log activity (form + my recent entries), My performance
+   (my numbers, targets, last 14 days), Team (full: departments and people), Sales (Jessica's mailbox and GHL,
+   filled by the connector), Settings (full). Details open in a slide-over. */
+:root{--s1:#2a78d6;--s2:#eb6834;--s3:#1baf7a;--s4:#eda100;--s5:#e87ba4;--s6:#008300;--s7:#4a3aa7;--s8:#e34948}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--s1:#3987e5;--s2:#d95926;--s3:#199e70;--s4:#c98500;--s5:#d55181;--s6:#008300;--s7:#9085e9;--s8:#e66767}}
+.head{display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap;margin-bottom:14px}
+.head>div{flex:1 1 300px}
+.bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:14px}
+.tabs,.seg{display:flex;gap:4px;background:var(--surface-2);padding:3px;border-radius:9px;flex-wrap:wrap}
+.tabs button,.seg button{border:0;background:transparent;padding:6px 14px;border-radius:7px;cursor:pointer;font-weight:600;color:var(--ink-2)}
+.tabs button[aria-selected="true"],.seg button[aria-pressed="true"]{background:var(--surface);color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.08)}
+.spacer{flex:1}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:12px;min-width:0}
+.card-h{display:flex;align-items:baseline;gap:8px;padding:14px 16px 0;flex-wrap:wrap}
+.card-h h2{font-family:var(--f-display);font-size:16px;margin:0}
+.card-h .hint{flex:1}
+.card-b{padding:12px 16px 16px}
+.empty{padding:32px 16px;text-align:center;color:var(--ink-2)}
+.empty h3{font-family:var(--f-display);font-size:18px;margin:0 0 6px;color:var(--ink)}
+.hint{font-size:12px;color:var(--muted)}
+.ro{padding:4px 0;font-weight:600;overflow-wrap:anywhere}
+.notice{background:var(--warn-soft);border:1px solid transparent;border-radius:12px;padding:12px 14px;margin-bottom:14px;color:var(--ink)}
+.notice.info{background:var(--info-soft)}
+.grid{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:14px}
+.c4{grid-column:span 4}.c5{grid-column:span 5}.c6{grid-column:span 6}.c7{grid-column:span 7}.c8{grid-column:span 8}.c12{grid-column:span 12}
+.kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:14px}
+.kpi{padding:14px 16px}
+.kpi .l{font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.kpi .v{font-family:var(--f-display);font-size:28px;font-weight:700;line-height:1.2;margin-top:4px;font-variant-numeric:tabular-nums}
+.kpi .s{font-size:12px;color:var(--ink-2)}
+.kpi .s.bad{color:var(--crit);font-weight:600}.kpi .s.good{color:var(--good-ink);font-weight:600}
+/* log form */
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chips button{border:1px solid var(--line-strong);background:var(--surface);border-radius:999px;padding:5px 12px;cursor:pointer;font-weight:600;font-size:13px;color:var(--ink-2)}
+.chips button[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.fg{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:12px}
+.fg .wide{grid-column:1/-1}
+.ap-field textarea{background:var(--surface);border:1px solid var(--line-strong);border-radius:8px;padding:7px 10px;width:100%;min-height:64px;resize:vertical}
+.lbl{font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:0 0 6px;display:block}
+.stack{display:flex;flex-direction:column;gap:14px}
+/* lists and tables */
+.tw{overflow-x:auto}
+table{border-collapse:collapse;width:100%}
+th,td{padding:9px 12px;text-align:left;border-bottom:1px solid var(--line);vertical-align:middle}
+th{font-size:11px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);white-space:nowrap}
+tbody tr:last-child td{border-bottom:0}
+tr.click{cursor:pointer}
+tr.click:hover td{background:var(--surface-2)}
+td small{display:block;color:var(--muted);font-size:12px}
+.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.nowrap{white-space:nowrap}
+.pill{display:inline-flex;align-items:center;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:600;background:var(--surface-2);color:var(--ink-2);white-space:nowrap}
+.pill.good{background:var(--good-soft);color:var(--good-ink)}
+.pill.warn{background:var(--warn-soft);color:var(--warn)}
+.pill.crit{background:var(--crit-soft);color:var(--crit)}
+.pill.info{background:var(--info-soft);color:var(--info-ink)}
+.late{color:var(--crit);font-weight:600}
+.av{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:50%;font-size:11px;font-weight:700;color:#fff;flex:none}
+.who{display:inline-flex;align-items:center;gap:8px;white-space:nowrap}
+.entry{display:flex;gap:12px;align-items:flex-start;padding:10px 4px;border-bottom:1px solid var(--line)}
+.entry:last-child{border-bottom:0}
+.entry .mc{flex:1;min-width:0}
+.entry .mc b{display:block}
+.entry .mc a{color:var(--accent);word-break:break-all;font-size:13px}
+.entry .mc p{margin:2px 0 0;color:var(--ink-2);font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere}
+.dbox{width:44px;flex:none;text-align:center;border-radius:9px;padding:3px 0;background:var(--surface-2);border:1px solid var(--line)}
+.dbox .m{font-size:10px;text-transform:uppercase;font-weight:700;color:var(--muted)}
+.dbox .d{font-size:16px;font-weight:700;line-height:1.1}
+/* breakdown bars */
+.brk{display:grid;grid-template-columns:minmax(90px,auto) 1fr 40px;gap:6px 10px;align-items:center;font-size:13px}
+.brk .b{height:8px;border-radius:4px;background:var(--surface-2);overflow:hidden}
+.brk .b i{display:block;height:100%;background:var(--accent);border-radius:4px}
+.brk b{text-align:right;font-variant-numeric:tabular-nums}
+.days{display:grid;grid-template-columns:repeat(14,minmax(0,1fr));gap:4px;align-items:end;height:120px}
+.days div{display:flex;flex-direction:column;align-items:center;gap:4px;height:100%;justify-content:flex-end}
+.days i{display:block;width:100%;max-width:26px;background:var(--accent);border-radius:4px 4px 0 0;min-height:2px}
+.days i.zero{background:var(--line)}
+.days span{font-size:10px;color:var(--muted)}
+.prog{height:8px;border-radius:4px;background:var(--surface-2);overflow:hidden;min-width:70px}
+.prog i{display:block;height:100%;background:var(--good-ink);border-radius:4px}
+.tgt{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(80px,1fr) auto;gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line);font-size:13px}
+.tgt:last-child{border-bottom:0}
+/* drawer */
+.overlay{position:fixed;inset:0;background:rgba(10,12,14,.45);z-index:40;display:flex;justify-content:flex-end}
+.drawer{background:var(--bg);width:min(760px,100%);height:100%;display:flex;flex-direction:column;box-shadow:-10px 0 30px rgba(0,0,0,.2)}
+.drawer-h{display:flex;align-items:center;gap:10px;padding:14px 20px;border-bottom:1px solid var(--line);background:var(--surface)}
+.drawer-h h2{font-family:var(--f-display);font-size:18px;margin:0;margin-right:auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.drawer-b{overflow-y:auto;padding:16px 20px 24px;flex:1;display:flex;flex-direction:column;gap:14px}
+.drawer-f{display:flex;gap:10px;padding:12px 20px;padding-bottom:calc(12px + env(safe-area-inset-bottom,0px));border-top:1px solid var(--line);background:var(--surface);flex-wrap:wrap;align-items:center}
+fieldset{border:1px solid var(--line);border-radius:10px;background:var(--surface);margin:0;padding:12px 14px 14px;min-width:0}
+legend{font-weight:700;font-size:13px;padding:0 6px}
+.tl{display:flex;flex-direction:column}
+.tl div{display:flex;gap:10px;padding:7px 0;border-bottom:1px solid var(--line);font-size:13px}
+.tl div:last-child{border-bottom:0}
+.tl .t{color:var(--muted);white-space:nowrap;min-width:110px;font-variant-numeric:tabular-nums}
+/* settings */
+.settings{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:12px}
+.settings .card{padding:16px}
+.settings h2{font-size:15px;margin:0 0 4px}
+.settings textarea{width:100%;min-height:110px;background:var(--surface);border:1px solid var(--line-strong);border-radius:8px;padding:8px 10px}
+.dept{border:1px solid var(--line);border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:10px;margin-top:10px}
+.dept .row{display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap}
+.trow{display:grid;grid-template-columns:minmax(110px,1.2fr) minmax(110px,1.2fr) 90px 80px auto;gap:6px;align-items:end;margin-top:6px}
+.trow select,.trow input,.dept input,.dept select{background:var(--surface);border:1px solid var(--line-strong);border-radius:8px;padding:6px 8px;width:100%;min-width:0}
+.prow{display:grid;grid-template-columns:minmax(0,1fr) minmax(140px,200px);gap:10px;align-items:center;padding:7px 0;border-bottom:1px solid var(--line)}
+.prow:last-child{border-bottom:0}
+.prow select{background:var(--surface);border:1px solid var(--line-strong);border-radius:8px;padding:6px 8px}
+@media (max-width:1000px){.c4,.c5,.c6,.c7,.c8{grid-column:span 12}}
+@media (max-width:700px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.trow{grid-template-columns:1fr 1fr}.days span{font-size:9px}}
+</style>
+</head><body>
+<main class="ap-wrap" id="page" hidden>
+  <div class="head">
+    <div><h1 class="ap-h1">Team Performance</h1><p class="ap-muted" style="margin:0" id="sub"></p></div>
+  </div>
+  <div class="bar">
+    <nav class="tabs" role="tablist" id="tabs">
+      <button role="tab" data-v="log">Log activity</button>
+      <button role="tab" data-v="mine">My performance</button>
+      <button role="tab" data-v="team" id="tab-team" hidden>Team</button>
+      <button role="tab" data-v="sales" id="tab-sales" hidden>Sales</button>
+      <button role="tab" data-v="settings" id="tab-settings" hidden>Settings</button>
+    </nav>
+    <span class="spacer"></span>
+    <div class="seg" id="period" role="group" aria-label="Period"></div>
+  </div>
+  <div id="setup-note"></div>
+  <section id="v-log"></section>
+  <section id="v-mine" hidden></section>
+  <section id="v-team" hidden></section>
+  <section id="v-sales" hidden></section>
+  <section id="v-settings" hidden></section>
+</main>
+<div id="drawer-root"></div>
+<script>
+APP.ready.then(()=>{
+"use strict";
+const db=APP.fs,esc=APP.esc,me=APP.member.email,FULL=APP.level("performance")==="full";
+const $=s=>document.querySelector(s);
+const pad=n=>String(n).padStart(2,"0");
+const dayKey=d=>`${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
+const TODAY=dayKey(new Date());
+const DEF={
+  salesMailbox:"jessica@aurorapromotions.ca",
+  responseTargetHours:"",
+  departments:[
+    {id:"sales",name:"Sales",types:["Call","Email follow-up","SMS","Quote sent","Meeting","Order won","Other"],platforms:[]},
+    {id:"social",name:"Social Media",types:["Image post","Video / reel","Story","Article","Blog post","Other"],platforms:["Facebook","Instagram","LinkedIn","YouTube","Pinterest","TikTok","Website blog"]},
+    {id:"marketing",name:"Marketing",types:["Campaign launched","Email newsletter","Ad created","Blog / article","Event","Report","Other"],platforms:["Email","Google Ads","Meta Ads","LinkedIn","Website","Other"]},
+    {id:"design",name:"Design",types:["Design","Mockup","Revision","Print file","Video edit","Other"],platforms:["Client order","Social media","Marketing","Website","Other"]},
+  ],
+  people:{},targets:{},
+};
+let SET=structuredClone(DEF),NAMES={},MEMBERS=[],ACT=[],LEADS=[],EVENTS=[];
+let loaded={set:false,act:false},denied=false;
+const ui={view:"log",period:"week"};
+try{Object.assign(ui,JSON.parse(localStorage.getItem("perf-ui")||"{}"))}catch(e){}
+const saveUi=()=>{try{localStorage.setItem("perf-ui",JSON.stringify(ui))}catch(e){}};
+
+// a department always has an id, a name and lists of types and platforms (defaults fill any gaps)
+function normDept(d){
+  const def=DEF.departments.find(x=>x.id===d.id)||{};
+  const list=(v,fb)=>Array.isArray(v)?v.filter(x=>typeof x==="string"):structuredClone(fb||[]);
+  return {id:String(d.id||"dept-"+Math.random().toString(36).slice(2,8)),name:String(d.name||def.name||"Department"),types:list(d.types,def.types||["Task","Other"]),platforms:list(d.platforms,def.platforms)};
+}
+
+// ---------- helpers ----------
+const nameOf=e=>NAMES[e]||e||"";
+const first=e=>nameOf(e).split(/[\s(]/)[0];
+const initials=e=>{const n=nameOf(e).replace(/\(.*\)/,"").trim().split(/\s+/);return ((n[0]||"?")[0]+((n[1]||"")[0]||"")).toUpperCase()};
+const colorOf=e=>{let h=0;for(const c of String(e))h=(h*31+c.charCodeAt(0))|0;return `var(--s${Math.abs(h)%8+1})`};
+const av=e=>`<span class="av" style="background:${colorOf(e)}" title="${esc(nameOf(e))}">${esc(initials(e))}</span>`;
+const who=e=>`<span class="who">${av(e)}${esc(nameOf(e))}</span>`;
+const plural=(n,w)=>`${n} ${w}${n===1?"":"s"}`;
+const fmtD=d=>{if(!d)return "—";const x=new Date(d+"T12:00");return x.toLocaleDateString("en-CA",{weekday:"short",month:"short",day:"numeric"})};
+const fmtDT=iso=>iso?new Date(iso).toLocaleString("en-CA",{month:"short",day:"numeric",hour:"numeric",minute:"2-digit"}):"—";
+const err=e=>e&&e.code==="permission-denied"?"You don't have permission to do that.":"Couldn't save. Check your connection and try again.";
+const deptOf=e=>SET.people[e]||"";
+const dept=id=>SET.departments.find(d=>d.id===id);
+const myDept=()=>dept(deptOf(me));
+const isMailboxOwner=()=>me===String(SET.salesMailbox||"").toLowerCase();
+const canSales=()=>FULL||isMailboxOwner();
+const qty=a=>Math.max(1,Math.round(+a.qty||1));
+function hours(ms){if(ms==null||!isFinite(ms))return "—";const h=ms/36e5;if(h<1)return `${Math.max(1,Math.round(h*60))} min`;if(h<48)return `${Math.round(h*10)/10} h`;return `${Math.round(h/24*10)/10} days`}
+
+// periods: start (inclusive) and end (inclusive) as YYYY-MM-DD
+const PERIODS=[["today","Today"],["week","This week"],["month","This month"],["30","Last 30 days"]];
+function range(p){
+  const now=new Date(),d=new Date(now);
+  if(p==="today")return [TODAY,TODAY];
+  if(p==="week"){const dow=(now.getDay()+6)%7;d.setDate(now.getDate()-dow);return [dayKey(d),TODAY]}
+  if(p==="month")return [TODAY.slice(0,8)+"01",TODAY];
+  d.setDate(now.getDate()-29);return [dayKey(d),TODAY];
+}
+const inRange=(date,[a,b])=>date>=a&&date<=b;
+const periodLabel=()=>(PERIODS.find(p=>p[0]===ui.period)||PERIODS[1])[1].toLowerCase();
+// target periods always use the current week or month
+const targetRange=per=>range(per==="month"?"month":"week");
+function targetDone(t,owners){
+  const r=targetRange(t.period);
+  return ACT.filter(a=>owners.includes(a.owner)&&inRange(a.date,r)&&(!t.type||a.type===t.type)&&(!t.platform||a.platform===t.platform)).reduce((s,a)=>s+qty(a),0);
+}
+const targetLabel=t=>`${t.count} ${t.type||"activities"}${t.platform?` on ${t.platform}`:""} per ${t.period==="month"?"month":"week"}`;
+
+// ---------- render ----------
+function render(){
+  const views=["log","mine",...(FULL?["team"]:[]),...(canSales()?["sales"]:[]),...(FULL?["settings"]:[])];
+  if(!views.includes(ui.view))ui.view=FULL?"team":"log";
+  $("#tab-team").hidden=!FULL;$("#tab-sales").hidden=!canSales();$("#tab-settings").hidden=!FULL;
+  document.querySelectorAll("#tabs button").forEach(b=>b.setAttribute("aria-selected",b.dataset.v===ui.view));
+  ["log","mine","team","sales","settings"].forEach(v=>$("#v-"+v).hidden=v!==ui.view);
+  $("#period").hidden=ui.view==="log"||ui.view==="settings";
+  $("#period").innerHTML=PERIODS.map(([k,l])=>`<button type="button" data-p="${k}" aria-pressed="${ui.period===k}">${l}</button>`).join("");
+  const d=myDept();
+  $("#sub").textContent=FULL?"Daily activity and results for every department.":d?`${d.name} · your own activity and results. Only you and your managers see these.`:"Your own activity and results. Only you and your managers see these.";
+  $("#setup-note").innerHTML=denied?`<div class="notice"><b>One-time setup needed.</b> The database rules for Team Performance haven't been published yet. An admin needs to publish the new <code>firestore.rules</code> in the Firebase console (see the Handbook, section "Team Performance").</div>`:"";
+  ({log:renderLog,mine:renderMine,team:renderTeam,sales:renderSales,settings:renderSettings})[ui.view]();
+}
+
+// ----- log activity -----
+const form={type:"",platform:"",date:TODAY,qty:1,title:"",link:"",notes:""};
+function renderLog(){
+  const el=$("#v-log");
+  if(document.activeElement&&el.contains(document.activeElement))return;
+  const d=myDept();
+  const types=d?d.types:["Task","Meeting","Other"],plats=d?d.platforms:[];
+  if(!types.includes(form.type))form.type=types[0]||"";
+  if(plats.length&&!plats.includes(form.platform))form.platform="";
+  const mine=ACT.filter(a=>a.owner===me).sort((a,b)=>b.date.localeCompare(a.date)||String(b.createdAt).localeCompare(String(a.createdAt)));
+  const today=mine.filter(a=>a.date===TODAY);
+  el.innerHTML=`
+    ${!d&&!FULL?`<div class="notice info">You haven't been put in a department yet, so you see general activity types. Ask an admin to choose your department in Team Performance → Settings.</div>`:""}
+    <div class="grid">
+      <section class="card c7"><div class="card-h"><h2>What did you do?</h2><span class="hint">Takes less than a minute. Add one line per piece of work.</span></div>
+        <form class="card-b stack" id="logf" novalidate>
+          <div><span class="lbl">Type</span><div class="chips" id="f-types">${types.map(t=>`<button type="button" data-type="${esc(t)}" aria-pressed="${form.type===t}">${esc(t)}</button>`).join("")}</div></div>
+          ${plats.length?`<div><span class="lbl">Where</span><div class="chips" id="f-plats"><button type="button" data-plat="" aria-pressed="${!form.platform}">Not specific</button>${plats.map(p=>`<button type="button" data-plat="${esc(p)}" aria-pressed="${form.platform===p}">${esc(p)}</button>`).join("")}</div></div>`:""}
+          <div class="fg">
+            <label class="ap-field"><span>Date</span><input type="date" id="f-date" value="${esc(form.date)}" max="${TODAY}"></label>
+            <label class="ap-field"><span>How many</span><input type="number" id="f-qty" min="1" max="999" step="1" value="${esc(form.qty)}"></label>
+            <label class="ap-field wide"><span>Title or short description</span><input id="f-title" maxlength="200" value="${esc(form.title)}" placeholder="e.g. Holiday mug promo carousel"></label>
+            <label class="ap-field wide"><span>Link (optional)</span><input type="url" id="f-link" maxlength="500" value="${esc(form.link)}" placeholder="https://… link to the post, file or page"></label>
+            <label class="ap-field wide"><span>Notes (optional)</span><textarea id="f-notes" maxlength="2000" placeholder="Results, who it was for, anything worth knowing">${esc(form.notes)}</textarea></label>
+          </div>
+          <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><button class="ap-btn ap-primary" type="submit" id="f-save">Add to my log</button><span class="hint" id="f-msg"></span></div>
+        </form></section>
+      <section class="card c5"><div class="card-h"><h2>Today</h2><span class="hint">${plural(today.reduce((s,a)=>s+qty(a),0),"item")} logged</span></div>
+        <div class="card-b">${today.length?today.map(entryHtml).join(""):'<div class="empty" style="padding:20px 0">Nothing logged today yet.</div>'}</div></section>
+      <section class="card c12"><div class="card-h"><h2>My recent entries</h2><span class="hint">Click an entry to correct it.</span></div>
+        <div class="card-b">${mine.filter(a=>a.date!==TODAY).slice(0,20).map(entryHtml).join("")||'<div class="empty" style="padding:20px 0">No earlier entries.</div>'}</div></section>
+    </div>`;
+  bindLog();
+}
+function entryHtml(a){
+  const d=new Date(a.date+"T12:00");
+  return `<div class="entry click" data-entry="${a._id}" style="cursor:pointer"><div class="dbox"><div class="m">${d.toLocaleDateString("en-CA",{month:"short"})}</div><div class="d">${d.getDate()}</div></div>
+    <div class="mc"><b>${esc(a.title||a.type)}</b><span class="hint">${esc(a.type)}${a.platform?` · ${esc(a.platform)}`:""}${qty(a)>1?` · ×${qty(a)}`:""}${a.owner!==me?` · ${esc(nameOf(a.owner))}`:""}</span>
+      ${a.link?`<div><a href="${esc(a.link)}" target="_blank" rel="noopener">${esc(a.link)}</a></div>`:""}${a.notes?`<p>${esc(a.notes)}</p>`:""}</div></div>`;
+}
+function bindLog(){
+  const f=$("#logf");if(!f)return;
+  const keep=()=>{form.date=$("#f-date").value||TODAY;form.qty=$("#f-qty").value;form.title=$("#f-title").value;form.link=$("#f-link").value;form.notes=$("#f-notes").value};
+  f.addEventListener("input",keep);
+  f.addEventListener("click",e=>{
+    const t=e.target.closest("[data-type]");if(t){form.type=t.dataset.type;f.querySelectorAll("[data-type]").forEach(b=>b.setAttribute("aria-pressed",b===t));return}
+    const p=e.target.closest("[data-plat]");if(p){form.platform=p.dataset.plat;f.querySelectorAll("[data-plat]").forEach(b=>b.setAttribute("aria-pressed",b===p))}
+  });
+  f.addEventListener("submit",async e=>{
+    e.preventDefault();keep();
+    const link=form.link.trim();
+    if(link&&!/^https?:\/\/\S+$/i.test(link)){$("#f-msg").textContent="The link should start with https://";return}
+    if(!form.date||form.date>TODAY){$("#f-msg").textContent="Pick a date up to today.";return}
+    const now=new Date().toISOString();
+    const data={owner:me,dept:deptOf(me),date:form.date,type:form.type,platform:form.platform||"",qty:Math.max(1,Math.min(999,Math.round(+form.qty||1))),
+      title:form.title.trim().slice(0,200),link:link.slice(0,500),notes:form.notes.trim().slice(0,2000),createdAt:now,updatedAt:now};
+    const btn=$("#f-save");btn.disabled=true;
+    try{await db.collection("activity").doc().set(data);Object.assign(form,{qty:1,title:"",link:"",notes:""});APP.toast("Added to your log ✓");document.activeElement.blur();render()}
+    catch(x){btn.disabled=false;$("#f-msg").textContent=err(x)}
+  });
+}
+function openEntry(id){
+  const a=ACT.find(x=>x._id===id);if(!a)return;
+  const own=a.owner===me,edit=own||FULL;
+  const d=dept(a.dept)||myDept();
+  const types=[...new Set([...(d?d.types:[]),a.type].filter(Boolean))],plats=[...new Set([...(d?d.platforms:[]),a.platform].filter(Boolean))];
+  const sel=(id,opts,v,blank)=>`<select id="${id}" ${edit?"":"disabled"}>${blank!==undefined?`<option value="">${blank}</option>`:""}${opts.map(o=>`<option${o===v?" selected":""}>${esc(o)}</option>`).join("")}</select>`;
+  const close=drawer(own?"Your entry":esc(nameOf(a.owner))+"'s entry",`
+    <div class="fg">
+      <label class="ap-field"><span>Type</span>${sel("e-type",types,a.type)}</label>
+      ${plats.length?`<label class="ap-field"><span>Where</span>${sel("e-plat",plats,a.platform,"Not specific")}</label>`:""}
+      <label class="ap-field"><span>Date</span><input type="date" id="e-date" value="${esc(a.date)}" max="${TODAY}" ${edit?"":"disabled"}></label>
+      <label class="ap-field"><span>How many</span><input type="number" id="e-qty" min="1" max="999" value="${qty(a)}" ${edit?"":"disabled"}></label>
+      <label class="ap-field wide"><span>Title</span><input id="e-title" maxlength="200" value="${esc(a.title)}" ${edit?"":"disabled"}></label>
+      <label class="ap-field wide"><span>Link</span><input type="url" id="e-link" maxlength="500" value="${esc(a.link)}" ${edit?"":"disabled"}></label>
+      <label class="ap-field wide"><span>Notes</span><textarea id="e-notes" maxlength="2000" ${edit?"":"disabled"}>${esc(a.notes)}</textarea></label>
+    </div>
+    <p class="hint" style="margin:0">Logged ${fmtDT(a.createdAt)}${a.updatedAt&&a.updatedAt!==a.createdAt?` · changed ${fmtDT(a.updatedAt)}`:""}.${!FULL?" Entries can be corrected but not deleted; ask a manager if one needs removing.":""}</p>
+    <p id="e-err" role="alert" style="color:var(--crit);margin:0"></p>`,
+    (edit?'<button class="ap-btn ap-primary" id="e-save">Save changes</button>':"")+'<button class="ap-btn" id="e-close">Close</button>'+(FULL?'<span class="spacer"></span><button class="ap-btn ap-danger" id="e-del">Delete</button>':""));
+  $("#e-close").onclick=close;
+  if($("#e-save"))$("#e-save").onclick=async()=>{
+    const link=$("#e-link").value.trim(),date=$("#e-date").value;
+    if(link&&!/^https?:\/\/\S+$/i.test(link)){$("#e-err").textContent="The link should start with https://";return}
+    if(!date||date>TODAY){$("#e-err").textContent="Pick a date up to today.";return}
+    try{await db.collection("activity").doc(a._id).update({type:$("#e-type").value,platform:$("#e-plat")?$("#e-plat").value:"",date,
+      qty:Math.max(1,Math.min(999,Math.round(+$("#e-qty").value||1))),title:$("#e-title").value.trim().slice(0,200),link:link.slice(0,500),
+      notes:$("#e-notes").value.trim().slice(0,2000),updatedAt:new Date().toISOString()});APP.toast("Entry saved");close()}
+    catch(x){$("#e-err").textContent=err(x)}};
+  if($("#e-del")){let armed=false;$("#e-del").onclick=async()=>{if(!armed){armed=true;$("#e-del").textContent="Click again to delete";return}
+    try{await db.collection("activity").doc(a._id).delete();APP.toast("Entry deleted");close()}catch(x){$("#e-err").textContent=err(x)}}}
+}
+
+// ----- numbers for one or more people -----
+function summary(owners){
+  const r=range(ui.period);
+  const list=ACT.filter(a=>owners.includes(a.owner)&&inRange(a.date,r));
+  const total=list.reduce((s,a)=>s+qty(a),0);
+  const by=k=>{const m={};list.forEach(a=>{const v=a[k]||"Not specific";m[v]=(m[v]||0)+qty(a)});return Object.entries(m).sort((x,y)=>y[1]-x[1])};
+  const days=new Set(list.map(a=>a.date)).size;
+  const last=ACT.filter(a=>owners.includes(a.owner)).map(a=>a.date).sort().pop()||"";
+  return {list,total,byType:by("type"),byPlat:by("platform").filter(([k])=>k!=="Not specific"),days,last};
+}
+const brk=rows=>{if(!rows.length)return '<p class="hint" style="margin:0">Nothing yet.</p>';const max=Math.max(...rows.map(r=>r[1]));
+  return `<div class="brk">${rows.map(([k,v])=>`<span>${esc(k)}</span><span class="b"><i style="width:${v/max*100}%"></i></span><b>${v}</b>`).join("")}</div>`};
+function last14(owners){
+  const cells=[];for(let i=13;i>=0;i--){const d=new Date();d.setDate(d.getDate()-i);const k=dayKey(d);
+    cells.push([k,ACT.filter(a=>owners.includes(a.owner)&&a.date===k).reduce((s,a)=>s+qty(a),0),d])}
+  const max=Math.max(1,...cells.map(c=>c[1]));
+  return `<div class="days" role="img" aria-label="Activity per day, last 14 days">${cells.map(([k,n,d])=>`<div title="${esc(fmtD(k))}: ${n}"><i class="${n?"":"zero"}" style="height:${n?Math.max(6,n/max*100):2}%"></i><span>${d.getDate()}</span></div>`).join("")}</div>`;
+}
+// weekdays in a row (up to today) with at least one entry
+function streak(e){
+  const days=new Set(ACT.filter(a=>a.owner===e).map(a=>a.date));let n=0;const d=new Date();
+  if(!days.has(TODAY))d.setDate(d.getDate()-1);
+  for(let i=0;i<120;i++){const dow=d.getDay();if(dow!==0&&dow!==6){if(days.has(dayKey(d)))n++;else break}d.setDate(d.getDate()-1)}
+  return n;
+}
+function targetsHtml(deptId,owners){
+  const ts=(SET.targets[deptId]||[]);
+  if(!ts.length)return `<p class="hint" style="margin:0">No targets yet.${FULL?" Add them in Settings whenever you're ready.":""}</p>`;
+  return ts.map(t=>{const done=targetDone(t,owners),goal=Math.max(1,+t.count||1)*owners.length,pct=Math.min(100,done/goal*100);
+    return `<div class="tgt"><span>${esc(targetLabel(t))}${owners.length>1?` <span class="hint">(× ${owners.length} people)</span>`:""}</span><span class="prog"><i style="width:${pct}%"></i></span><b class="num">${done} / ${goal}</b></div>`}).join("");
+}
+
+// ----- my performance -----
+function renderMine(){
+  const el=$("#v-mine");
+  if(!loaded.act){el.innerHTML='<div class="card empty">Loading…</div>';return}
+  const s=summary([me]),d=myDept(),st=streak(me);
+  el.innerHTML=`
+    <div class="kpis">
+      <div class="card kpi"><div class="l">Logged ${esc(periodLabel())}</div><div class="v">${s.total}</div><div class="s">${plural(s.list.length,"entry")}</div></div>
+      <div class="card kpi"><div class="l">Active days</div><div class="v">${s.days}</div><div class="s">days with something logged</div></div>
+      <div class="card kpi"><div class="l">Streak</div><div class="v">${st}</div><div class="s ${st?"good":""}">${st?"weekdays in a row 🔥":"log today to start one"}</div></div>
+      <div class="card kpi"><div class="l">Last logged</div><div class="v" style="font-size:20px">${s.last?esc(fmtD(s.last)):"—"}</div><div class="s ${s.last===TODAY?"good":""}">${s.last===TODAY?"Today ✓":"Remember to log today"}</div></div>
+    </div>
+    ${isMailboxOwner()?salesBlock([me]):""}
+    <div class="grid">
+      <section class="card c6"><div class="card-h"><h2>By type</h2><span class="hint">${esc(periodLabel())}</span></div><div class="card-b">${brk(s.byType)}</div></section>
+      <section class="card c6"><div class="card-h"><h2>By platform</h2><span class="hint">${esc(periodLabel())}</span></div><div class="card-b">${brk(s.byPlat)}</div></section>
+      <section class="card c7"><div class="card-h"><h2>Last 14 days</h2></div><div class="card-b">${last14([me])}</div></section>
+      <section class="card c5"><div class="card-h"><h2>Targets</h2><span class="hint">this week / month</span></div><div class="card-b">${d?targetsHtml(d.id,[me]):'<p class="hint" style="margin:0">Targets show here once you\'re in a department.</p>'}</div></section>
+    </div>`;
+}
+
+// ----- team (full) -----
+function renderTeam(){
+  const el=$("#v-team");
+  if(!loaded.act||!loaded.set){el.innerHTML='<div class="card empty">Loading…</div>';return}
+  const active=new Set(MEMBERS.filter(m=>m.active===true).map(m=>m.email));
+  const unassigned=MEMBERS.filter(m=>m.active===true&&!deptOf(m.email)&&m.role!=="admin");
+  const sections=SET.departments.map(d=>{
+    const ppl=Object.keys(SET.people).filter(e=>SET.people[e]===d.id&&active.has(e)).sort((a,b)=>nameOf(a).localeCompare(nameOf(b)));
+    const s=summary(ppl);
+    const rows=ppl.map(e=>{const x=summary([e]),top=x.byType.slice(0,3).map(([k,v])=>`${esc(k)} ${v}`).join(" · ");
+      return `<tr class="click" data-person="${esc(e)}"><td>${who(e)}</td><td class="num">${x.total}</td><td>${top||'<span class="hint">—</span>'}</td>
+        <td class="nowrap ${x.last===TODAY?"":"hint"}">${x.last?(x.last===TODAY?"Today":esc(fmtD(x.last))):"Never"}</td><td class="num">${streak(e)}</td></tr>`}).join("");
+    return `<section class="card c12" style="margin-bottom:14px"><div class="card-h"><h2>${esc(d.name)}</h2><span class="hint">${plural(ppl.length,"person")} · ${s.total} logged ${esc(periodLabel())}</span>
+        ${d.id==="sales"&&canSales()?'<button class="ap-link" data-go="sales">Sales tracking →</button>':""}</div>
+      <div class="card-b">${ppl.length?`<div class="grid">
+        <div class="c8"><div class="tw"><table><thead><tr><th>Person</th><th class="num">Logged</th><th>Top activities</th><th>Last logged</th><th class="num">Streak</th></tr></thead><tbody>${rows}</tbody></table></div></div>
+        <div class="c4"><span class="lbl">Targets (whole team)</span>${targetsHtml(d.id,ppl)}<span class="lbl" style="margin-top:14px">By type</span>${brk(s.byType.slice(0,6))}</div></div>`
+        :`<p class="hint" style="margin:0">No one in ${esc(d.name)} yet. Choose people's departments in Settings.</p>`}
+        ${d.id==="sales"?salesMini():""}</div></section>`;
+  }).join("");
+  el.innerHTML=(unassigned.length?`<div class="notice info">${plural(unassigned.length,"person")} ${unassigned.length===1?"isn't":"aren't"} in a department yet: ${unassigned.map(m=>esc(m.name||m.email)).join(", ")}. <button class="ap-link" data-go="settings">Choose departments</button></div>`:"")+sections;
+}
+function openPerson(e){
+  const s=summary([e]),d=dept(deptOf(e));
+  const close=drawer(esc(nameOf(e)),`
+    <div style="display:flex;gap:12px;align-items:center">${av(e)}<div><b>${esc(nameOf(e))}</b><div class="hint">${esc(e)}${d?` · ${esc(d.name)}`:""}</div></div></div>
+    <div class="kpis" style="margin:0"><div class="card kpi"><div class="l">Logged ${esc(periodLabel())}</div><div class="v">${s.total}</div></div><div class="card kpi"><div class="l">Active days</div><div class="v">${s.days}</div></div>
+      <div class="card kpi"><div class="l">Streak</div><div class="v">${streak(e)}</div></div><div class="card kpi"><div class="l">Last logged</div><div class="v" style="font-size:18px">${s.last?esc(fmtD(s.last)):"—"}</div></div></div>
+    <fieldset><legend>Last 14 days</legend>${last14([e])}</fieldset>
+    ${d?`<fieldset><legend>Targets</legend>${targetsHtml(d.id,[e])}</fieldset>`:""}
+    <fieldset><legend>By type</legend>${brk(s.byType)}</fieldset>
+    <fieldset><legend>Entries ${esc(periodLabel())} (${s.list.length})</legend>${s.list.sort((a,b)=>b.date.localeCompare(a.date)).map(entryHtml).join("")||'<p class="hint" style="margin:0">None.</p>'}</fieldset>`,
+    '<button class="ap-btn" id="pp-close">Close</button>');
+  $("#pp-close").onclick=close;
+  $("#drawer-root").querySelectorAll("[data-entry]").forEach(x=>x.addEventListener("click",()=>{close();openEntry(x.dataset.entry)}));
+}
+
+// ----- sales: Jessica's mailbox + GHL, written by the connector -----
+function salesStats(){
+  const r=range(ui.period),inR=iso=>iso&&inRange(dayKey(new Date(iso)),r);
+  const newLeads=LEADS.filter(l=>inR(l.firstInAt));
+  const answered=newLeads.filter(l=>l.firstResponseAt);
+  const waits=answered.map(l=>new Date(l.firstResponseAt)-new Date(l.firstInAt)).filter(x=>x>=0).sort((a,b)=>a-b);
+  const ev=EVENTS.filter(x=>inR(x.at));
+  const out=ev.filter(x=>x.dir==="out"),manual=out.filter(x=>!x.auto);
+  return {newLeads,answered,avgWait:waits.length?waits.reduce((a,b)=>a+b,0)/waits.length:null,medWait:waits.length?waits[Math.floor(waits.length/2)]:null,
+    replies:ev.filter(x=>x.dir==="in"&&!x.firstContact).length,manualEmails:manual.filter(x=>x.kind==="email").length,sms:manual.filter(x=>x.kind==="sms").length,
+    auto:out.filter(x=>x.auto).length,waiting:LEADS.filter(l=>l.needsReply).sort((a,b)=>String(a.lastInAt).localeCompare(String(b.lastInAt)))};
+}
+const connected=()=>LEADS.length>0||EVENTS.length>0;
+function salesBlock(){
+  if(!connected())return `<div class="notice info"><b>Automatic sales tracking</b> from ${esc(SET.salesMailbox)} (Gmail) and GoHighLevel will show here once it's connected. Until then, log calls, quotes and follow-ups above.</div>`;
+  const s=salesStats(),tgt=+SET.responseTargetHours||0;
+  return `<div class="kpis">
+    <div class="card kpi"><div class="l">New leads</div><div class="v">${s.newLeads.length}</div><div class="s">${esc(periodLabel())}</div></div>
+    <div class="card kpi"><div class="l">Avg first response</div><div class="v" style="font-size:22px">${hours(s.avgWait)}</div><div class="s ${tgt&&s.avgWait!=null?(s.avgWait<=tgt*36e5?"good":"bad"):""}">${tgt?`target ${tgt} h`:`median ${hours(s.medWait)}`}</div></div>
+    <div class="card kpi"><div class="l">Follow-ups sent</div><div class="v">${s.manualEmails+s.sms}</div><div class="s">${s.manualEmails} email · ${s.sms} SMS · ${s.auto} automated</div></div>
+    <div class="card kpi"><div class="l">Waiting for a reply</div><div class="v ${s.waiting.length?"late":""}">${s.waiting.length}</div><div class="s ${s.waiting.length?"bad":"good"}">${s.waiting.length?"clients wrote, not answered yet":"nobody waiting"}</div></div></div>`;
+}
+function salesMini(){
+  if(!connected())return `<p class="hint" style="margin:12px 0 0">Automatic tracking of ${esc(SET.salesMailbox)} (Gmail + GoHighLevel) isn't connected yet.</p>`;
+  const s=salesStats();
+  return `<p class="hint" style="margin:12px 0 0">From ${esc(SET.salesMailbox)} + GoHighLevel ${esc(periodLabel())}: <b>${s.newLeads.length}</b> new leads · first response avg <b>${hours(s.avgWait)}</b> · <b>${s.manualEmails+s.sms}</b> follow-ups · <b class="${s.waiting.length?"late":""}">${s.waiting.length}</b> waiting for a reply.</p>`;
+}
+function renderSales(){
+  const el=$("#v-sales");
+  if(!connected()){el.innerHTML=`<div class="card empty"><h3>Not connected yet</h3>Once the connector is set up, every lead that writes to <b>${esc(SET.salesMailbox)}</b>, every reply and follow-up from Gmail, and every SMS and email in GoHighLevel shows up here automatically, credited to ${esc(nameOf(SET.salesMailbox)||"Jessica")}.</div>`;return}
+  const s=salesStats(),r=range(ui.period);
+  const leads=LEADS.filter(l=>l.firstInAt&&inRange(dayKey(new Date(l.firstInAt)),r)).sort((a,b)=>String(b.firstInAt).localeCompare(String(a.firstInAt)));
+  const src={};s.newLeads.forEach(l=>{const k=l.source||"Email";src[k]=(src[k]||0)+1});
+  el.innerHTML=salesBlock()+`
+    <div class="grid">
+      <section class="card c8"><div class="card-h"><h2>Needs a reply</h2><span class="hint">Client wrote last and hasn't been answered</span></div>
+        <div class="card-b">${s.waiting.length?`<div class="tw"><table><thead><tr><th>Client</th><th>Wrote</th><th>Waiting</th><th>Via</th></tr></thead><tbody>${s.waiting.map(l=>`<tr class="click" data-lead="${esc(l._id)}">
+          <td><b>${esc(l.name||l.email||l.phone)}</b><small>${esc(l.company||l.email||"")}</small></td><td class="nowrap">${fmtDT(l.lastInAt)}</td><td class="nowrap late">${hours(Date.now()-new Date(l.lastInAt))}</td><td>${esc(l.lastInVia||"")}</td></tr>`).join("")}</tbody></table></div>`
+          :'<div class="empty" style="padding:18px 0">Everyone has been answered. 🎉</div>'}</div></section>
+      <section class="card c4"><div class="card-h"><h2>Where leads came from</h2><span class="hint">${esc(periodLabel())}</span></div><div class="card-b">${brk(Object.entries(src).sort((a,b)=>b[1]-a[1]))}</div></section>
+      <section class="card c12"><div class="card-h"><h2>Leads ${esc(periodLabel())}</h2><span class="hint">Click a lead for its full timeline</span></div>
+        <div class="card-b">${leads.length?`<div class="tw"><table><thead><tr><th>Lead</th><th>Source</th><th>Came in</th><th>First response</th><th class="num">Follow-ups</th><th class="num">Replies</th><th>Status</th></tr></thead><tbody>
+          ${leads.map(l=>{const w=l.firstResponseAt?new Date(l.firstResponseAt)-new Date(l.firstInAt):null;
+            return `<tr class="click" data-lead="${esc(l._id)}"><td><b>${esc(l.name||l.email||l.phone)}</b><small>${esc(l.company||l.email||l.phone||"")}</small></td><td>${esc(l.source||"Email")}</td>
+            <td class="nowrap">${fmtDT(l.firstInAt)}</td><td class="nowrap">${w==null?'<span class="pill crit">Not yet</span>':hours(w)}</td><td class="num">${+l.followups||0}</td><td class="num">${+l.replies||0}</td>
+            <td>${l.needsReply?'<span class="pill crit">Needs reply</span>':l.replies?'<span class="pill good">In conversation</span>':l.firstResponseAt?'<span class="pill info">Waiting on client</span>':'<span class="pill warn">New</span>'}</td></tr>`}).join("")}</tbody></table></div>`
+          :'<div class="empty" style="padding:18px 0">No new leads in this period.</div>'}</div></section>
+    </div>`;
+}
+async function openLead(id){
+  const l=LEADS.find(x=>x._id===id);if(!l)return;
+  const close=drawer(esc(l.name||l.email||l.phone),`<div class="fg">
+      <label class="ap-field"><span>Email</span><div class="ro">${esc(l.email||"—")}</div></label><label class="ap-field"><span>Phone</span><div class="ro">${esc(l.phone||"—")}</div></label>
+      <label class="ap-field"><span>Source</span><div class="ro">${esc(l.source||"Email")}</div></label><label class="ap-field"><span>Came in</span><div class="ro">${fmtDT(l.firstInAt)}</div></label>
+      <label class="ap-field"><span>First response</span><div class="ro">${l.firstResponseAt?`${fmtDT(l.firstResponseAt)} (${hours(new Date(l.firstResponseAt)-new Date(l.firstInAt))})`:"Not yet"}</div></label></div>
+    <fieldset><legend>Timeline</legend><div class="tl" id="lead-tl"><div class="hint">Loading…</div></div></fieldset>`,'<button class="ap-btn" id="ld-close">Close</button>');
+  $("#ld-close").onclick=close;
+  try{
+    let q=db.collection("salesEvents").where("leadKey","==",l._id);if(!FULL)q=q.where("owner","==",me);
+    const snap=await q.get();const ev=snap.docs.map(d=>d.data()).sort((a,b)=>String(a.at).localeCompare(String(b.at)));
+    const label=x=>`${x.dir==="in"?"⬅ Client":x.auto?"⚙ Automation":"➡ "+esc(first(SET.salesMailbox)||"Jessica")} · ${x.kind==="sms"?"SMS":"Email"} via ${x.channel==="ghl"?"GoHighLevel":"Gmail"}`;
+    $("#lead-tl").innerHTML=ev.map(x=>`<div><span class="t">${fmtDT(x.at)}</span><span><b>${label(x)}</b>${x.subject?` · ${esc(x.subject)}`:""}</span></div>`).join("")||'<div class="hint">No messages recorded.</div>';
+  }catch(e){const t=$("#lead-tl");if(t)t.innerHTML='<div class="hint">Couldn\'t load the timeline.</div>'}
+}
+
+// ----- settings (full) -----
+let draft=null;
+function renderSettings(){
+  const el=$("#v-settings");
+  if(document.activeElement&&el.contains(document.activeElement))return;
+  if(!draft)draft=structuredClone(SET);
+  const ppl=MEMBERS.filter(m=>m.active===true).sort((a,b)=>String(a.name).localeCompare(String(b.name)));
+  const deptOpts=v=>`<option value="">Not tracked</option>`+draft.departments.map(d=>`<option value="${esc(d.id)}"${d.id===v?" selected":""}>${esc(d.name)}</option>`).join("");
+  el.innerHTML=`<div class="settings">
+    <div class="card"><h2>People and departments</h2><p class="hint" style="margin:0 0 8px">Choose each person's department. They log their own activity and see only their own results; people with <b>Full</b> Team Performance access (set on Team &amp; Access) see everyone.</p>
+      ${ppl.map(m=>`<div class="prow"><span class="who" style="min-width:0">${av(m.email)}<span style="min-width:0"><b>${esc(m.name||m.email)}</b><small class="hint" style="display:block">${esc(m.email)}</small></span></span>
+        <select data-person-dept="${esc(m.email)}" aria-label="Department for ${esc(m.name||m.email)}">${deptOpts(draft.people[m.email]||"")}</select></div>`).join("")}
+      ${APP.isAdmin?`<p style="margin:12px 0 0"><a class="ap-btn ap-small" href="../team/">+ Add a new team member</a> <span class="hint">Add them on Team &amp; Access, then choose their department here (or right there in the form).</span></p>`:""}</div>
+    <div class="card"><h2>Sales tracking</h2><p class="hint" style="margin:0 0 8px">Gmail and GoHighLevel activity is credited to the person with this email.</p>
+      <label class="ap-field"><span>Sales mailbox</span><input id="s-mailbox" type="email" value="${esc(draft.salesMailbox)}"></label>
+      <label class="ap-field" style="margin-top:10px"><span>First-response target in hours (optional)</span><input id="s-resp" type="number" min="0" step="0.5" value="${esc(draft.responseTargetHours)}" placeholder="e.g. 1"></label></div>
+    <div class="card" style="grid-column:1/-1"><h2>Departments, activity types and targets</h2><p class="hint" style="margin:0">Types and platforms are what people pick from when they log. Targets are optional and can be added any time.</p>
+      ${draft.departments.map((d,i)=>`<div class="dept" data-dept="${i}">
+        <div class="row"><label class="ap-field" style="flex:1;min-width:160px"><span>Department name</span><input data-dname="${i}" value="${esc(d.name)}"></label>
+          <button class="ap-btn ap-small ap-danger" type="button" data-ddel="${i}">Remove department</button></div>
+        <div class="fg"><label class="ap-field"><span>Activity types (one per line)</span><textarea data-dtypes="${i}">${esc(d.types.join("\n"))}</textarea></label>
+          <label class="ap-field"><span>Platforms / where (one per line, optional)</span><textarea data-dplats="${i}">${esc(d.platforms.join("\n"))}</textarea></label></div>
+        <div><span class="lbl">Targets per person</span>${(draft.targets[d.id]||[]).map((t,j)=>`<div class="trow">
+            <label class="ap-field"><span>Type</span><select data-tt="${i}:${j}"><option value="">Any type</option>${d.types.map(x=>`<option${x===t.type?" selected":""}>${esc(x)}</option>`).join("")}</select></label>
+            <label class="ap-field"><span>Platform</span><select data-tp="${i}:${j}"><option value="">Any platform</option>${d.platforms.map(x=>`<option${x===t.platform?" selected":""}>${esc(x)}</option>`).join("")}</select></label>
+            <label class="ap-field"><span>Per</span><select data-tper="${i}:${j}"><option value="week"${t.period!=="month"?" selected":""}>Week</option><option value="month"${t.period==="month"?" selected":""}>Month</option></select></label>
+            <label class="ap-field"><span>How many</span><input type="number" min="1" data-tc="${i}:${j}" value="${esc(t.count)}"></label>
+            <button class="ap-btn ap-small" type="button" data-tdel="${i}:${j}" aria-label="Remove target">✕</button></div>`).join("")}
+          <button class="ap-btn ap-small" type="button" data-tadd="${i}" style="margin-top:8px">+ Add target</button></div>
+      </div>`).join("")}
+      <button class="ap-btn ap-small" type="button" id="s-dadd" style="margin-top:12px">+ Add department</button></div>
+  </div>
+  <div style="margin-top:12px;display:flex;gap:10px;align-items:center"><button class="ap-btn ap-primary" id="s-save">Save settings</button><button class="ap-btn" id="s-undo">Undo changes</button><span class="hint" id="s-msg"></span></div>`;
+}
+// read the form back into the draft (department ids never change once made, so data keeps its link)
+function readSettings(){
+  const el=$("#v-settings");if(!draft||!el.querySelector("#s-save"))return;
+  draft.salesMailbox=($("#s-mailbox").value||"").trim().toLowerCase();
+  draft.responseTargetHours=$("#s-resp").value;
+  el.querySelectorAll("[data-person-dept]").forEach(s=>{if(s.value)draft.people[s.dataset.personDept]=s.value;else delete draft.people[s.dataset.personDept]});
+  draft.departments.forEach((d,i)=>{
+    const lines=sel=>[...new Set((el.querySelector(sel)||{value:""}).value.split("\n").map(x=>x.trim()).filter(Boolean))];
+    d.name=(el.querySelector(`[data-dname="${i}"]`).value||"").trim()||d.name;d.types=lines(`[data-dtypes="${i}"]`);d.platforms=lines(`[data-dplats="${i}"]`);
+    (draft.targets[d.id]||[]).forEach((t,j)=>{const k=`${i}:${j}`;t.type=el.querySelector(`[data-tt="${k}"]`).value;t.platform=el.querySelector(`[data-tp="${k}"]`).value;
+      t.period=el.querySelector(`[data-tper="${k}"]`).value;t.count=Math.max(1,Math.round(+el.querySelector(`[data-tc="${k}"]`).value||1))});
+  });
+}
+function settingsClick(e){
+  const b=e.target.closest("button");if(!b||!$("#v-settings").contains(b))return;
+  if(b.id==="s-save"){saveSettings();return}
+  if(b.id==="s-undo"){draft=null;document.activeElement.blur();renderSettings();return}
+  readSettings();
+  if(b.id==="s-dadd"){let id="dept-"+Date.now().toString(36);draft.departments.push({id,name:"New department",types:["Task","Other"],platforms:[]})}
+  else if(b.dataset.ddel!==undefined){const d=draft.departments[+b.dataset.ddel];
+    if(Object.values(draft.people).includes(d.id)&&!b.dataset.armed){b.dataset.armed=1;b.textContent="People are in it. Click again to remove";return}
+    draft.departments.splice(+b.dataset.ddel,1);Object.keys(draft.people).forEach(e=>{if(draft.people[e]===d.id)delete draft.people[e]});delete draft.targets[d.id]}
+  else if(b.dataset.tadd!==undefined){const d=draft.departments[+b.dataset.tadd];(draft.targets[d.id]=draft.targets[d.id]||[]).push({type:"",platform:"",period:"week",count:5})}
+  else if(b.dataset.tdel!==undefined){const [i,j]=b.dataset.tdel.split(":").map(Number);draft.targets[draft.departments[i].id].splice(j,1)}
+  else return;
+  document.activeElement.blur();renderSettings();
+}
+async function saveSettings(){
+  readSettings();
+  if(!draft.departments.length){$("#s-msg").textContent="Keep at least one department.";return}
+  if(draft.salesMailbox&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(draft.salesMailbox)){$("#s-msg").textContent="The sales mailbox doesn't look like an email address.";return}
+  const ids=new Set(draft.departments.map(d=>d.id));Object.keys(draft.targets).forEach(k=>{if(!ids.has(k))delete draft.targets[k]});
+  try{await db.doc("settings/performance").set({departments:draft.departments,people:draft.people,targets:draft.targets,salesMailbox:draft.salesMailbox,
+      responseTargetHours:draft.responseTargetHours===""?"":Math.max(0,+draft.responseTargetHours||0),updatedAt:new Date().toISOString(),updatedBy:me});
+    draft=null;document.activeElement.blur();APP.toast("Settings saved")}
+  catch(x){$("#s-msg").textContent=err(x)}
+}
+
+// ---------- drawers ----------
+function drawer(title,body,foot){
+  $("#drawer-root").innerHTML=`<div class="overlay" id="ov"><div class="drawer" role="dialog" aria-modal="true" aria-labelledby="dt">
+    <div class="drawer-h"><h2 id="dt">${title}</h2><button class="ap-btn ap-small" id="dx" aria-label="Close">✕</button></div>
+    <div class="drawer-b">${body}</div><div class="drawer-f">${foot}</div></div></div>`;
+  const close=()=>{$("#drawer-root").innerHTML="";document.removeEventListener("keydown",esck)};
+  const esck=e=>{if(e.key==="Escape")close()};document.addEventListener("keydown",esck);
+  $("#dx").onclick=close;$("#ov").addEventListener("mousedown",e=>{if(e.target.id==="ov")close()});
+  return close;
+}
+
+// ---------- events ----------
+$("#tabs").onclick=e=>{const v=e.target.dataset?.v;if(v){ui.view=v;saveUi();render();window.scrollTo(0,0)}};
+$("#period").onclick=e=>{const p=e.target.closest("[data-p]");if(p){ui.period=p.dataset.p;saveUi();render()}};
+document.querySelector("main").addEventListener("click",e=>{
+  if(ui.view==="settings"){settingsClick(e);return}
+  const g=e.target.closest("[data-go]");if(g){ui.view=g.dataset.go;saveUi();render();window.scrollTo(0,0);return}
+  if(e.target.closest("a[href]"))return;
+  const en=e.target.closest("[data-entry]");if(en){openEntry(en.dataset.entry);return}
+  const p=e.target.closest("[data-person]");if(p){openPerson(p.dataset.person);return}
+  const l=e.target.closest("[data-lead]");if(l)openLead(l.dataset.lead);
+});
+document.addEventListener("focusout",()=>setTimeout(()=>{if(pending&&!(document.activeElement&&document.activeElement.closest("#page")&&/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName))){pending=false;render()}},80));
+
+// ---------- data ----------
+// redraw on new data, but not while someone is typing on the page
+let pending=false;
+function refresh(){
+  const a=document.activeElement;
+  if(a&&a.closest&&a.closest("#page")&&/INPUT|TEXTAREA|SELECT/.test(a.tagName)){pending=true;return}
+  render();
+}
+const onErr=e=>{if(e&&e.code==="permission-denied"){denied=true}loaded.act=true;loaded.set=true;render()};
+db.collection("members").onSnapshot(snap=>{
+  MEMBERS=snap.docs.map(d=>Object.assign({},d.data(),{email:d.id}));MEMBERS.forEach(x=>{NAMES[x.email]=x.name||x.email});refresh();
+},()=>{});
+db.doc("settings/performance").onSnapshot(s=>{
+  const d=s.exists?s.data():{};
+  SET={salesMailbox:d.salesMailbox||DEF.salesMailbox,responseTargetHours:d.responseTargetHours??"",
+    departments:(Array.isArray(d.departments)&&d.departments.length?d.departments:DEF.departments).map(normDept),
+    people:d.people&&typeof d.people==="object"?d.people:{},targets:d.targets&&typeof d.targets==="object"?d.targets:{}};
+  loaded.set=true;refresh();
+},onErr);
+// managers load the last 120 days of everyone's activity; everyone else only ever loads their own
+const since=(()=>{const d=new Date();d.setDate(d.getDate()-120);return dayKey(d)})();
+(FULL?db.collection("activity").where("date",">=",since):db.collection("activity").where("owner","==",me)).onSnapshot(snap=>{
+  ACT=snap.docs.map(d=>Object.assign({},d.data(),{_id:d.id}));loaded.act=true;refresh();
+},onErr);
+// sales tracking (written only by the connector): managers see all, the mailbox owner sees their own
+(FULL?db.collection("salesLeads"):db.collection("salesLeads").where("owner","==",me)).onSnapshot(snap=>{LEADS=snap.docs.map(d=>Object.assign({},d.data(),{_id:d.id}));refresh()},()=>{});
+const evSince=(()=>{const d=new Date();d.setDate(d.getDate()-120);return d.toISOString()})();
+(FULL?db.collection("salesEvents").where("at",">=",evSince):db.collection("salesEvents").where("owner","==",me)).onSnapshot(snap=>{EVENTS=snap.docs.map(d=>d.data());refresh()},()=>{});
+$("#page").hidden=false;render();
+});
+</script>
+</body></html>

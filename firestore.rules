@@ -109,6 +109,34 @@ service cloud.firestore {
       allow write: if full('clients');
     }
 
+    // ---------- Team Performance ----------
+    // Everyone on the team has at least "limited" (their own entries) unless Team & Access says otherwise;
+    // "full" (admins, managers) sees every department. Staff never see anyone else's activity.
+    function perf() {
+      return isAdmin() ? 'full' : (isMember() ? m().get('access', {}).get('performance', 'limited') : 'none');
+    }
+    match /activity/{id} {
+      allow read: if perf() == 'full' || (perf() == 'limited' && resource.data.owner == email());
+      allow create: if perf() == 'full' || (perf() == 'limited' && request.resource.data.owner == email());
+      allow update: if perf() == 'full'
+        || (perf() == 'limited' && resource.data.owner == email() && request.resource.data.owner == email());
+      allow delete: if perf() == 'full';
+    }
+    match /settings/performance {
+      allow read: if perf() != 'none';
+      allow write: if perf() == 'full';
+    }
+    // Sales tracking from the sales mailbox (Gmail) and GoHighLevel. Written only by the connector,
+    // which uses a server key and doesn't go through these rules. The mailbox owner sees their own.
+    match /salesLeads/{id} {
+      allow read: if perf() == 'full' || (perf() == 'limited' && resource.data.owner == email());
+      allow write: if false;
+    }
+    match /salesEvents/{id} {
+      allow read: if perf() == 'full' || (perf() == 'limited' && resource.data.owner == email());
+      allow write: if false;
+    }
+
     // ---------- Order Acceptance ----------
     // terms/v{n}: published Terms & Conditions versions. Never changed or deleted once published,
     // so it is always clear which version a client accepted.

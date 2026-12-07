@@ -46,7 +46,7 @@ APP.ready.then(()=>{
   const TODAY=new Date().toLocaleDateString("en-CA"),MONTH=TODAY.slice(0,7);
   const money=v=>new Intl.NumberFormat("en-CA",{style:"currency",currency:"CAD",maximumFractionDigits:0}).format(Math.round(v||0));
   const cards={};
-  const paint=()=>{const order=["sales","follow","tasks","season"];const html=order.filter(k=>cards[k]).map(k=>cards[k]).join("");
+  const paint=()=>{const order=["sales","follow","tasks","log","season"];const html=order.filter(k=>cards[k]).map(k=>cards[k]).join("");
     document.getElementById("today").innerHTML=html;document.getElementById("today-sub").hidden=!html};
   const card=(k,href,l,v,s,late)=>{cards[k]=`<a href="${href}"><span class="l">${esc(l)}</span><span class="v${late?" late":""}">${esc(v)}</span><span class="s">${esc(s)}</span></a>`;paint()};
   if(lv("sales")!=="none"){
@@ -65,6 +65,14 @@ APP.ready.then(()=>{
     db.collection("seasons").get().then(s=>{
       const now=s.docs.map(d=>d.data()).filter(x=>x.outreachStart<=TODAY&&(!x.outreachEnd||x.outreachEnd>=TODAY)).sort((a,b)=>String(a.outreachEnd).localeCompare(String(b.outreachEnd)));
       if(now.length)card("season","clients/","Season outreach",now[0].name,`until ${new Date(now[0].outreachEnd+"T12:00").toLocaleDateString("en-CA",{month:"short",day:"numeric"})}`);
+    }).catch(()=>{});
+  }
+  if(lv("performance")!=="none"){
+    // people in a Team Performance department get a daily reminder to log their work
+    Promise.all([db.doc("settings/performance").get(),db.collection("activity").where("owner","==",m.email).get()]).then(([cfg,snap])=>{
+      if(!(cfg.exists&&(cfg.data().people||{})[m.email]))return;
+      const n=snap.docs.map(d=>d.data()).filter(a=>a.date===TODAY).reduce((s,a)=>s+Math.max(1,Math.round(+a.qty||1)),0);
+      card("log","performance/","Your log today",String(n),n?"Nice, keep it going":"Nothing logged yet today",!n);
     }).catch(()=>{});
   }
   if(lv("projects")!=="none"){

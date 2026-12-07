@@ -59,12 +59,14 @@ APP.ready.then(()=>{
 "use strict";
 const esc=APP.esc,db=APP.fs,$=s=>document.querySelector(s);
 const TOOLS=APP.TOOLS.filter(t=>!t.everyone),me=APP.member.email; // tools open to everyone need no access setting
-let PEOPLE=[];
+let PEOPLE=[],PERF={departments:[],people:{}};
+const PERF_DEFAULT=[{id:"sales",name:"Sales"},{id:"social",name:"Social Media"},{id:"marketing",name:"Marketing"},{id:"design",name:"Design"}];
+db.doc("settings/performance").onSnapshot(s=>{const d=s.exists?s.data():{};PERF={departments:Array.isArray(d.departments)&&d.departments.length?d.departments:PERF_DEFAULT,people:d.people||{}}},()=>{PERF={departments:PERF_DEFAULT,people:{}}});
 
 function levelPill(m,k){
   const ro=(TOOLS.find(t=>t.k===k)||{}).readOnly;
   if(m.role==="admin")return `<span class="ap-pill full">${ro?"Read":"Full"}</span>`;
-  const lv=(m.access||{})[k]||"none";
+  const lv=(m.access||{})[k]||(TOOLS.find(t=>t.k===k)||{}).defaultLevel||"none";
   return lv==="none"?'<span class="ap-note">—</span>':`<span class="ap-pill ${lv}">${ro?"Read":APP.LEVELS[lv]}</span>`;
 }
 function render(){
@@ -99,9 +101,10 @@ function openForm(p){
       </fieldset>
       <fieldset id="acc-set"><legend>Tool access</legend>
         <div class="acc">${TOOLS.map(t=>`<label for="a-${t.k}">${esc(t.l)}${t.ready?"":' <span class="soon">· coming soon</span>'}</label>
-          <select class="ap-sel" id="a-${t.k}">${(t.readOnly?[["none","No access"],["full","Can read"]]:Object.entries(APP.LEVELS)).map(([v,l])=>`<option value="${v}"${((m.access||{})[t.k]||"none")===v?" selected":""}>${l}</option>`).join("")}</select>`).join("")}</div>
+          <select class="ap-sel" id="a-${t.k}">${(t.readOnly?[["none","No access"],["full","Can read"]]:Object.entries(APP.LEVELS)).map(([v,l])=>`<option value="${v}"${((m.access||{})[t.k]||t.defaultLevel||"none")===v?" selected":""}>${l}${v===t.defaultLevel?" (default)":""}</option>`).join("")}</select>`).join("")}</div>
         <p class="hint" style="margin:0"><b>Limited</b>: their own records only, add and edit, no delete. <b>Full</b>: everything in that tool, including delete and settings (a team lead).</p>
       </fieldset>
+      ${PERF.departments.length?`<label class="ap-field"><span>Department (Team Performance)</span><select class="ap-sel" id="f-dept"><option value="">Not tracked</option>${PERF.departments.map(d=>`<option value="${esc(d.id)}"${(PERF.people||{})[m.email]===d.id?" selected":""}>${esc(d.name)}</option>`).join("")}</select><em class="hint">They log their own daily work there and see only their own results.</em></label>`:""}
       <label class="radio"><input type="checkbox" id="f-active" ${m.active===true?"checked":""} ${owner||self?"disabled":""}><span><b>Can sign in</b><br><span class="hint">Untick to turn off their access without losing their records.</span></span></label>
       <p class="err" id="ferr" role="alert"></p>
     </form>
@@ -127,7 +130,9 @@ function openForm(p){
     if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)){err("Enter a valid email address.");return}
     if(PEOPLE.some(x=>x.email!==m.email&&String(x.name).trim().toLowerCase()===name.toLowerCase())){err("Someone else already has this name. Names need to be different so sales reps don't mix up.");return}
     const role=owner?"admin":document.querySelector("input[name=role]:checked").value;
-    const access={};TOOLS.forEach(t=>{const v=$("#a-"+t.k).value;if(v!=="none")access[t.k]=v});
+    // tools with a default level only store a choice that differs from it (so "No access" is stored as "none")
+    const access={};TOOLS.forEach(t=>{const v=$("#a-"+t.k).value;if(v!==(t.defaultLevel||"none"))access[t.k]=v});
+    const dept=$("#f-dept")?$("#f-dept").value:null;
     const active=owner||self?true:$("#f-active").checked;
     const next=Object.assign({},m,{name,email,role,access,active,updatedAt:new Date().toISOString(),updatedBy:me});
     const btn=$("#fsave");btn.disabled=true;
@@ -148,10 +153,17 @@ function openForm(p){
       }
       await db.collection("members").doc(email).set(next);
       await syncSalesRep(p,next);
+      if(dept!==null&&dept!==((PERF.people||{})[email]||""))await setDepartment(email,dept);
       APP.toast(isNew?(next.loginType==="password"?`Added. ${email} will get an email to set a password.`:`Added. ${name} can now sign in with Google.`):"Saved");
       close();
     }catch(e){btn.disabled=false;err(e&&e.code==="permission-denied"?"You don't have permission to do that.":"Couldn't save. Check your connection and try again.")}
   };
+}
+// Team Performance department lives in settings/performance.people {email: department id}
+async function setDepartment(email,dept){
+  const ref=db.doc("settings/performance");const s=await ref.get();
+  const people=Object.assign({},s.exists?s.data().people:{});if(dept)people[email]=dept;else delete people[email];
+  if(s.exists)await ref.update({people});else await ref.set({departments:PERF.departments,people,targets:{}});
 }
 // a person with Sales Navigator access is a sales rep under their name; renaming them renames their orders too
 async function syncSalesRep(before,after){
