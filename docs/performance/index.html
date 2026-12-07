@@ -425,11 +425,19 @@ function salesStats(){
     replies:ev.filter(x=>x.dir==="in"&&!x.firstContact).length,manualEmails:manual.filter(x=>x.kind==="email").length,sms:manual.filter(x=>x.kind==="sms").length,
     auto:out.filter(x=>x.auto).length,waiting:LEADS.filter(l=>l.needsReply).sort((a,b)=>String(a.lastInAt).localeCompare(String(b.lastInAt)))};
 }
-const connected=()=>LEADS.length>0||EVENTS.length>0;
+const connected=()=>LEADS.length>0||EVENTS.length>0||!!(SET.sync&&SET.sync.at);
+// status line written by the Sales Sync helper (docs/sales-sync) on every run
+function syncLine(){
+  const y=SET.sync;if(!y||!y.at)return "";
+  const ago=Date.now()-new Date(y.at),late=ago>2*36e5;
+  const part=(n,x)=>!x?"":x.off?`${n}: not set up`:x.ok?`${n} ✓`:`<span class="late">${n}: problem</span>`;
+  const prob=[y.gmail,y.ghl,y.saved].filter(x=>x&&!x.ok).map(x=>esc(x.msg||"")).join(" · ");
+  return `<p class="hint" style="margin:0 0 12px">Automatic sync last ran <b class="${late?"late":""}">${hours(ago)} ago</b> · ${[part("Gmail",y.gmail),part("GoHighLevel",y.ghl)].filter(String).join(" · ")}${late?' · <span class="late">it should run every 15 minutes, see Handbook → Sales Sync</span>':""}${FULL&&prob?`<br><small>${prob}</small>`:""}</p>`;
+}
 function salesBlock(){
   if(!connected())return `<div class="notice info"><b>Automatic sales tracking</b> from ${esc(SET.salesMailbox)} (Gmail) and GoHighLevel will show here once it's connected. Until then, log calls, quotes and follow-ups above.</div>`;
   const s=salesStats(),tgt=+SET.responseTargetHours||0;
-  return `<div class="kpis">
+  return syncLine()+`<div class="kpis">
     <div class="card kpi"><div class="l">New leads</div><div class="v">${s.newLeads.length}</div><div class="s">${esc(periodLabel())}</div></div>
     <div class="card kpi"><div class="l">Avg first response</div><div class="v" style="font-size:22px">${hours(s.avgWait)}</div><div class="s ${tgt&&s.avgWait!=null?(s.avgWait<=tgt*36e5?"good":"bad"):""}">${tgt?`target ${tgt} h`:`median ${hours(s.medWait)}`}</div></div>
     <div class="card kpi"><div class="l">Follow-ups sent</div><div class="v">${s.manualEmails+s.sms}</div><div class="s">${s.manualEmails} email · ${s.sms} SMS · ${s.auto} automated</div></div>
@@ -466,14 +474,14 @@ async function openLead(id){
   const l=LEADS.find(x=>x._id===id);if(!l)return;
   const close=drawer(esc(l.name||l.email||l.phone),`<div class="fg">
       <label class="ap-field"><span>Email</span><div class="ro">${esc(l.email||"—")}</div></label><label class="ap-field"><span>Phone</span><div class="ro">${esc(l.phone||"—")}</div></label>
-      <label class="ap-field"><span>Source</span><div class="ro">${esc(l.source||"Email")}</div></label><label class="ap-field"><span>Came in</span><div class="ro">${fmtDT(l.firstInAt)}</div></label>
+      <label class="ap-field"><span>Source</span><div class="ro">${esc(l.source||"Email")}</div></label><label class="ap-field"><span>Came in</span><div class="ro">${!l.firstInAt&&l.knownBefore?"Existing contact (before tracking began)":fmtDT(l.firstInAt)}</div></label>
       <label class="ap-field"><span>First response</span><div class="ro">${l.firstResponseAt?`${fmtDT(l.firstResponseAt)} (${hours(new Date(l.firstResponseAt)-new Date(l.firstInAt))})`:"Not yet"}</div></label></div>
     <fieldset><legend>Timeline</legend><div class="tl" id="lead-tl"><div class="hint">Loading…</div></div></fieldset>`,'<button class="ap-btn" id="ld-close">Close</button>');
   $("#ld-close").onclick=close;
   try{
     let q=db.collection("salesEvents").where("leadKey","==",l._id);if(!FULL)q=q.where("owner","==",me);
     const snap=await q.get();const ev=snap.docs.map(d=>d.data()).sort((a,b)=>String(a.at).localeCompare(String(b.at)));
-    const label=x=>`${x.dir==="in"?"⬅ Client":x.auto?"⚙ Automation":"➡ "+esc(first(SET.salesMailbox)||"Jessica")} · ${x.kind==="sms"?"SMS":"Email"} via ${x.channel==="ghl"?"GoHighLevel":"Gmail"}`;
+    const label=x=>`${x.dir==="in"?"⬅ Client":x.auto?"⚙ Automation":"➡ "+esc(first(SET.salesMailbox)||"Jessica")} · ${x.kind==="sms"?"SMS":x.kind==="form"?"Form":"Email"} via ${x.channel==="ghl"?"GoHighLevel":"Gmail"}`;
     $("#lead-tl").innerHTML=ev.map(x=>`<div><span class="t">${fmtDT(x.at)}</span><span><b>${label(x)}</b>${x.subject?` · ${esc(x.subject)}`:""}</span></div>`).join("")||'<div class="hint">No messages recorded.</div>';
   }catch(e){const t=$("#lead-tl");if(t)t.innerHTML='<div class="hint">Couldn\'t load the timeline.</div>'}
 }
@@ -545,7 +553,8 @@ async function saveSettings(){
   if(draft.salesMailbox&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(draft.salesMailbox)){$("#s-msg").textContent="The sales mailbox doesn't look like an email address.";return}
   const ids=new Set(draft.departments.map(d=>d.id));Object.keys(draft.targets).forEach(k=>{if(!ids.has(k))delete draft.targets[k]});
   try{await db.doc("settings/performance").set({departments:draft.departments,people:draft.people,targets:draft.targets,salesMailbox:draft.salesMailbox,
-      responseTargetHours:draft.responseTargetHours===""?"":Math.max(0,+draft.responseTargetHours||0),updatedAt:new Date().toISOString(),updatedBy:me});
+      responseTargetHours:draft.responseTargetHours===""?"":Math.max(0,+draft.responseTargetHours||0),updatedAt:new Date().toISOString(),updatedBy:me,
+      ...(SET.sync?{sync:SET.sync}:{})});
     draft=null;document.activeElement.blur();APP.toast("Settings saved")}
   catch(x){$("#s-msg").textContent=err(x)}
 }
@@ -590,7 +599,8 @@ db.doc("settings/performance").onSnapshot(s=>{
   const d=s.exists?s.data():{};
   SET={salesMailbox:d.salesMailbox||DEF.salesMailbox,responseTargetHours:d.responseTargetHours??"",
     departments:(Array.isArray(d.departments)&&d.departments.length?d.departments:DEF.departments).map(normDept),
-    people:d.people&&typeof d.people==="object"?d.people:{},targets:d.targets&&typeof d.targets==="object"?d.targets:{}};
+    people:d.people&&typeof d.people==="object"?d.people:{},targets:d.targets&&typeof d.targets==="object"?d.targets:{},
+    sync:d.sync&&typeof d.sync==="object"?d.sync:null};
   loaded.set=true;refresh();
 },onErr);
 // managers load the last 120 days of everyone's activity; everyone else only ever loads their own

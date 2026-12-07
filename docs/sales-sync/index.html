@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Sales Sync setup · Aurora Promotions Dashboard</title>
+<link rel="icon" href="../assets/favicon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700&family=Figtree:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="../assets/core.css">
+<style>
+/* Public, sign-in free setup guide for the Sales Sync helper (no secrets on this page:
+   the GoHighLevel key is typed into Google's Script Properties, never here). */
+.wrap{max-width:760px;margin:0 auto;padding:28px 16px 60px;font-size:15px;line-height:1.6}
+.hd{display:flex;align-items:center;gap:12px;margin-bottom:6px}
+.hd img{height:40px;width:auto}
+h1{font-family:var(--f-display);font-size:26px;margin:0}
+.lead{color:var(--ink-2);margin:6px 0 22px}
+.step{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:16px 18px;margin:14px 0}
+.step h2{font-family:var(--f-display);font-size:17px;margin:0 0 8px;display:flex;gap:10px;align-items:center}
+.step h2 i{font-style:normal;background:var(--accent);color:var(--accent-ink);border-radius:999px;width:26px;height:26px;display:inline-grid;place-items:center;font-size:13px;flex:none}
+.step ol{margin:0;padding-left:22px;color:var(--ink-2)}.step li{margin:5px 0}
+.step b{color:var(--ink)}
+code{background:var(--surface-2);border-radius:4px;padding:1px 5px;font-size:13px;color:var(--ink);overflow-wrap:anywhere}
+.copy{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:10px 0 2px}
+.btn{font:inherit;font-weight:600;font-size:14px;border-radius:8px;padding:8px 14px;border:1px solid var(--accent);background:var(--accent);color:var(--accent-ink);cursor:pointer}
+.btn.sec{background:var(--surface);color:var(--accent)}
+.ok{color:#2e7d4f;font-weight:600;font-size:13px}
+.note{border-left:4px solid var(--accent);background:var(--accent-soft);border-radius:8px;padding:10px 14px;margin:14px 0;color:var(--ink-2)}
+.warn{border-left-color:#c77700}
+table{border-collapse:collapse;width:100%;font-size:14px;margin:8px 0}td{border-bottom:1px solid var(--line);padding:6px 8px;vertical-align:top}
+td:first-child{white-space:nowrap}
+a{color:var(--accent)}
+</style></head>
+<body><div class="wrap">
+<div class="hd"><img src="../assets/logo.png" alt="Aurora Promotions"><h1>Sales Sync setup</h1></div>
+<p class="lead">Connects <b>jessica@aurorapromotions.ca</b> (Gmail) and <b>GoHighLevel</b> to <b>Team Performance → Sales</b>. Takes about 5 minutes, once. It only <b>reads</b>: it never sends, changes or deletes any email, message or contact.</p>
+
+<div class="note warn"><b>Before you start:</b> the IAM permission step (jessica@ given the role "Cloud Datastore User" on the dashboard's Google Cloud project) must be done first. Use a computer, not a phone.</div>
+
+<div class="step"><h2><i>1</i>Open a new script as Jessica</h2><ol>
+<li>In Chrome, make sure you're signed in to Google as <b>jessica@aurorapromotions.ca</b> (top-right picture).</li>
+<li>Open <a href="https://script.google.com/create" target="_blank" rel="noopener">script.google.com/create</a>. A code editor opens.</li>
+<li>Click <b>Untitled project</b> at the top and rename it <b>Aurora Sales Sync</b>.</li>
+</ol></div>
+
+<div class="step"><h2><i>2</i>Paste the settings file</h2><ol>
+<li>On the left, click the <b>⚙ gear (Project Settings)</b>.</li>
+<li>Tick <b>Show "appsscript.json" manifest file in editor</b>.</li>
+<li>Click the <b>&lt; &gt; (Editor)</b> icon on the left, then click <b>appsscript.json</b> in the file list.</li>
+<li>Click inside the code, press <b>Ctrl+A</b> (Mac: ⌘+A), then paste with <b>Ctrl+V</b> (⌘+V) after copying:</li>
+</ol><div class="copy"><button class="btn" data-copy="appsscript.json">Copy settings file</button><span class="ok" id="ok-appsscript.json"></span></div></div>
+
+<div class="step"><h2><i>3</i>Paste the helper</h2><ol>
+<li>Click <b>Code.gs</b> in the file list.</li>
+<li>Click inside the code, press <b>Ctrl+A</b>, then paste after copying:</li>
+</ol><div class="copy"><button class="btn" data-copy="Code.gs">Copy helper code</button><span class="ok" id="ok-Code.gs"></span></div>
+<ol start="3"><li>Press <b>Ctrl+S</b> (⌘+S) to save.</li></ol></div>
+
+<div class="step"><h2><i>4</i>Add the GoHighLevel key (you can do this later)</h2>
+<p style="margin:0 0 6px;color:var(--ink-2)">First, in GoHighLevel:</p><ol>
+<li>Go to <b>Settings → Private Integrations → Create new integration</b>. Name it <b>Aurora Sales Sync</b>.</li>
+<li>Tick these scopes: <b>View Contacts</b>, <b>View Conversations</b>, <b>View Conversation Messages</b>. Create it and <b>copy the key</b> it shows (it starts with <code>pit-</code>).</li>
+<li>Find your <b>Location ID</b>: Settings → Business Profile (shown near the top), or the part after <code>/location/</code> in the address bar.</li>
+</ol>
+<p style="margin:10px 0 6px;color:var(--ink-2)">Then, back in the script:</p><ol>
+<li>Click the <b>⚙ gear</b>, scroll to <b>Script Properties</b>, click <b>Add script property</b>.</li>
+<li>Property <code>GHL_KEY</code>, value: paste the key. Click <b>Add script property</b> again: property <code>GHL_LOCATION_ID</code>, value: the Location ID.</li>
+<li>Click <b>Save script properties</b>.</li>
+</ol>
+<div class="note"><b>Only paste the key there.</b> Never email it or paste it into a chat or the dashboard. Optional: a property <code>IGNORE</code> with emails or domains that should never count as leads (e.g. suppliers), separated by commas: <code>supplier.com, rep@vendor.ca</code>.</div></div>
+
+<div class="step"><h2><i>5</i>Run it once</h2><ol>
+<li>Click the <b>&lt; &gt; (Editor)</b> icon. In the toolbar, the function box should say <b>setup</b> (pick it if not).</li>
+<li>Click <b>▶ Run</b>. Google asks for permission: <b>Review permissions</b> → choose <b>jessica@aurorapromotions.ca</b>.</li>
+<li>If you see "Google hasn't verified this app": click <b>Advanced</b> → <b>Go to Aurora Sales Sync (unsafe)</b>. (It's your own script, so this is expected.)</li>
+<li>Click <b>Allow</b>.</li>
+<li>Wait for the <b>Execution log</b> at the bottom to say <b>All set ✓</b> (the first run reads the last 30 days and can take a few minutes).</li>
+</ol>
+<p style="margin:10px 0 0;color:var(--ink-2)">Done. It now checks every 15 minutes by itself, even when Jessica's computer is off. Open <b>Dashboard → Team Performance → Sales</b> to see it.</p></div>
+
+<div class="step"><h2><i>?</i>If something goes wrong</h2>
+<table>
+<tr><td><b>"refused this account (403)"</b></td><td>The IAM permission is missing or went to a different email. Redo it for jessica@aurorapromotions.ca, wait 2 minutes, run <b>setup</b> again.</td></tr>
+<tr><td><b>"GoHighLevel refused the key"</b></td><td>Check GHL_KEY and GHL_LOCATION_ID (no spaces) and the three scopes, then run <b>setup</b> again.</td></tr>
+<tr><td><b>Added the GHL key later</b></td><td>Just run <b>setup</b> again.</td></tr>
+<tr><td><b>Pause it</b></td><td>Choose <b>stop</b> in the function box → Run. Choose <b>setup</b> → Run to restart.</td></tr>
+<tr><td><b>Re-read the last 30 days</b></td><td>Choose <b>resetSync</b> → Run, then <b>setup</b> → Run. Nothing is counted twice.</td></tr>
+</table></div>
+</div>
+<script>
+// Copies the exact files that live next to this page (docs/sales-sync/Code.gs, appsscript.json).
+document.querySelectorAll("[data-copy]").forEach(b=>b.addEventListener("click",async()=>{
+  const f=b.dataset.copy,ok=document.getElementById("ok-"+f);
+  try{const t=await (await fetch(f,{cache:"no-store"})).text();await navigator.clipboard.writeText(t);ok.textContent="Copied ✓ now paste it";}
+  catch(e){ok.textContent="Couldn't copy. Open "+f+" from this page's folder and copy it by hand.";}
+}));
+</script>
+</body></html>
