@@ -2,6 +2,8 @@
 // Run: node tools/test-sales-sync.js
 const fs = require('fs'), path = require('path'), vm = require('vm'), assert = require('assert');
 const src = fs.readFileSync(path.join(__dirname, '../docs/sales-sync/Code.gs'), 'utf8');
+// the setup page offers a copy of the database rules: it must match firestore.rules exactly
+assert.strictEqual(fs.readFileSync(path.join(__dirname, '../docs/sales-sync/firestore.rules'), 'utf8'), fs.readFileSync(path.join(__dirname, '../firestore.rules'), 'utf8'), 'copy firestore.rules to docs/sales-sync/');
 const NOW = Date.parse('2026-12-07T15:00:00Z'), H = 36e5, D = 24 * H;
 const iso = t => new Date(t).toISOString();
 const J = 'jessica@aurorapromotions.ca';

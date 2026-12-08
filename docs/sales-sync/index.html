@@ -28,10 +28,27 @@ code{background:var(--surface-2);border-radius:4px;padding:1px 5px;font-size:13p
 table{border-collapse:collapse;width:100%;font-size:14px;margin:8px 0}td{border-bottom:1px solid var(--line);padding:6px 8px;vertical-align:top}
 td:first-child{white-space:nowrap}
 a{color:var(--accent)}
+.show{font:12px/1.45 ui-monospace,Menlo,Consolas,monospace;width:100%;height:260px;margin-top:8px;border:1px solid var(--line-strong);border-radius:8px;padding:8px;background:var(--surface-2);color:var(--ink);white-space:pre;overflow:auto}
+.latest{border:2px solid var(--accent)}
 </style></head>
 <body><div class="wrap">
 <div class="hd"><img src="../assets/logo.png" alt="Aurora Promotions"><h1>Sales Sync setup</h1></div>
 <p class="lead">Connects a sales mailbox (Gmail) and, optionally, <b>GoHighLevel</b> to <b>Team Performance → Sales</b>. Do this once for <b>each</b> sales mailbox, signed in as that mailbox (Google only lets a script read its own mailbox). About 5 minutes. It only <b>reads</b>: it never sends, changes or deletes any email, message or contact.</p>
+
+<div class="step latest"><h2><i>★</i>Latest update (8 Dec): do these two things</h2>
+<p style="margin:0 0 8px;color:var(--ink-2)"><b>A. Database rules</b> (the dashboard owner, on a computer, about 1 minute). Needed for <b>+ Add lead</b>.</p><ol>
+<li>Click <b>Copy database rules</b> below.</li>
+<li>Open <a href="https://console.firebase.google.com/project/sales-navigator-1b716/firestore/rules" target="_blank" rel="noopener">Firebase → Firestore Database → Rules</a> (signed in as the owner).</li>
+<li>Click inside the rules, press <b>Ctrl+A</b> (Mac: ⌘+A) to select everything, then <b>Ctrl+V</b> (⌘+V) to paste over it.</li>
+<li>Click <b>Publish</b>.</li>
+</ol><div class="copy"><button class="btn" data-copy="firestore.rules">Copy database rules</button><button class="btn sec" data-show="firestore.rules">Show</button><span class="ok" id="ok-firestore.rules"></span></div>
+<p style="margin:14px 0 8px;color:var(--ink-2)"><b>B. New helper code</b> (signed in as jessica@aurorapromotions.ca):</p><ol>
+<li>Click <b>Copy helper code</b> below.</li>
+<li>Open <a href="https://script.google.com" target="_blank" rel="noopener">script.google.com</a> → <b>Aurora Sales Sync</b> → click <b>Code.gs</b> on the left.</li>
+<li>Click inside the code, <b>Ctrl+A</b>, <b>Ctrl+V</b>, then <b>Ctrl+S</b> to save.</li>
+<li>In the box at the top choose <b>setup</b> and click <b>▶ Run</b> (click <b>Allow</b> if Google asks). Wait for <b>All set ✓</b> at the bottom.</li>
+</ol><div class="copy"><button class="btn" data-copy="Code.gs" data-ok="ok-Code.gs-top">Copy helper code</button><button class="btn sec" data-show="Code.gs">Show</button><span class="ok" id="ok-Code.gs-top"></span></div>
+<p style="margin:10px 0 0;color:var(--ink-2)">Setting up a mailbox for the first time? Follow steps 0 to 5 below instead.</p></div>
 
 <div class="step"><h2><i>0</i>Before you start (the dashboard owner, about 1 minute)</h2><ol>
 <li>Add the mailbox in <b>Dashboard → Team Performance → Settings → Sales mailboxes</b> and choose who it's credited to. Save.</li>
@@ -50,12 +67,12 @@ a{color:var(--accent)}
 <li>Tick <b>Show "appsscript.json" manifest file in editor</b>.</li>
 <li>Click the <b>&lt; &gt; (Editor)</b> icon on the left, then click <b>appsscript.json</b> in the file list.</li>
 <li>Click inside the code, press <b>Ctrl+A</b> (Mac: ⌘+A), then paste with <b>Ctrl+V</b> (⌘+V) after copying:</li>
-</ol><div class="copy"><button class="btn" data-copy="appsscript.json">Copy settings file</button><span class="ok" id="ok-appsscript.json"></span></div></div>
+</ol><div class="copy"><button class="btn" data-copy="appsscript.json">Copy settings file</button><button class="btn sec" data-show="appsscript.json">Show</button><span class="ok" id="ok-appsscript.json"></span></div></div>
 
 <div class="step"><h2><i>3</i>Paste the helper</h2><ol>
 <li>Click <b>Code.gs</b> in the file list.</li>
 <li>Click inside the code, press <b>Ctrl+A</b>, then paste after copying:</li>
-</ol><div class="copy"><button class="btn" data-copy="Code.gs">Copy helper code</button><span class="ok" id="ok-Code.gs"></span></div>
+</ol><div class="copy"><button class="btn" data-copy="Code.gs">Copy helper code</button><button class="btn sec" data-show="Code.gs">Show</button><span class="ok" id="ok-Code.gs"></span></div>
 <ol start="3"><li>Press <b>Ctrl+S</b> (⌘+S) to save.</li></ol></div>
 
 <div class="step"><h2><i>4</i>Add the GoHighLevel key (on ONE mailbox only, e.g. Jessica's; can be done later)</h2>
@@ -96,11 +113,18 @@ a{color:var(--accent)}
 </table></div>
 </div>
 <script>
-// Copies the exact files that live next to this page (docs/sales-sync/Code.gs, appsscript.json).
+// Copies (or shows) the exact files that live next to this page: Code.gs, appsscript.json, firestore.rules.
+const get=f=>fetch(f,{cache:"no-store"}).then(r=>{if(!r.ok)throw new Error(r.status);return r.text()});
 document.querySelectorAll("[data-copy]").forEach(b=>b.addEventListener("click",async()=>{
-  const f=b.dataset.copy,ok=document.getElementById("ok-"+f);
-  try{const t=await (await fetch(f,{cache:"no-store"})).text();await navigator.clipboard.writeText(t);ok.textContent="Copied ✓ now paste it";}
-  catch(e){ok.textContent="Couldn't copy. Open "+f+" from this page's folder and copy it by hand.";}
+  const f=b.dataset.copy,ok=document.getElementById(b.dataset.ok||"ok-"+f);
+  try{await navigator.clipboard.writeText(await get(f));ok.textContent="Copied ✓ now paste it";}
+  catch(e){ok.textContent="Couldn't copy automatically. Click Show, then click in the box, Ctrl+A and Ctrl+C.";}
+}));
+document.querySelectorAll("[data-show]").forEach(b=>b.addEventListener("click",async()=>{
+  const box=b.closest(".copy"),old=box.nextElementSibling;
+  if(old&&old.classList.contains("show")){old.remove();b.textContent="Show";return}
+  const ta=document.createElement("textarea");ta.className="show";ta.readOnly=true;ta.spellcheck=false;ta.value="Loading…";box.after(ta);b.textContent="Hide";
+  try{ta.value=await get(b.dataset.show);ta.focus();ta.select()}catch(e){ta.value="Couldn't load the file. Refresh the page and try again."}
 }));
 </script>
 </body></html>
