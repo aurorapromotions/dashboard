@@ -530,8 +530,13 @@ function autoSummary(l,ev){
   s.push(l.registeredAt?`Registered ${shortD(l.registeredAt)} via ${l.source||"a lead email"}.`:leadDate(l)?`First wrote ${shortD(leadDate(l))}.`:"Existing contact (wrote before tracking began).");
   if(wants)s.push(`Asked about: ${wants.slice(0,140)}.`);
   s.push(l.followups?`${rep} sent ${plural(+l.followups,"follow-up")} (first ${shortD(l.firstOutAt)}, last ${shortD(l.lastOutAt)})${l.autoCount?`, plus ${l.autoCount} automated`:""}.`:`No follow-up sent yet${l.autoCount?` (${l.autoCount} automated)`:""}.`);
-  s.push(l.replies?`The client replied ${plural(+l.replies,"time")}, last on ${shortD(l.lastReplyAt)}${lastIn&&lastIn.snippet?`: “${lastIn.snippet.slice(0,160)}${lastIn.snippet.length>160?"…":""}”`:"."}`:"No reply from the client yet.");
-  return s.join(" ");
+  const q=t=>`“${t.slice(0,160)}${t.length>160?"…":""}”`;
+  const outs=ev.filter(x=>x.dir==="out"&&!x.auto),lastOut=outs[outs.length-1];
+  if(lastOut&&(lastOut.snippet||lastOut.subject))s.push(`Last message from ${rep==="We"?"us":rep} (${shortD(lastOut.at)}): ${q(lastOut.snippet||lastOut.subject)}`);
+  s.push(l.replies?`The client replied ${plural(+l.replies,"time")}, last on ${shortD(l.lastReplyAt)}${lastIn&&lastIn.snippet?`: ${q(lastIn.snippet)}`:"."}`:"No reply from the client yet.");
+  const x=nextStep(l);
+  s.push(x.kind==="reply"?(x.first?"Next: send the first response.":"Next: reply to the client."):x.kind==="followup"?`Next: follow-up ${x.n} ${x.late>0?`(overdue since ${shortD(x.due)})`:x.late===0?"today":`on ${shortD(x.due)}`}.`:x.kind==="closed"?`Status: ${x.label}.`:"");
+  return s.filter(Boolean).join(" ");
 }
 async function openLead(id){
   const l=LEADS.find(x=>x._id===id);if(!l)return;
@@ -547,7 +552,7 @@ async function openLead(id){
       ${f("Follow-ups sent",`${+l.followups||0}${l.autoCount?` + ${l.autoCount} automated`:""}`)}
       ${f("Handled by",esc(nameOf(l.owner)||"—"))}</div>
     <div><span class="lbl">Next step</span> ${stepPill(x)}${x.kind==="followup"?` <span class="hint">day ${x.day} of the schedule</span>`:""}</div>
-    <fieldset><legend>Summary</legend><p id="lead-sum" style="margin:0;line-height:1.5">${l.summary?esc(l.summary):'<span class="hint">Loading…</span>'}</p>${l.summary?`<small class="hint">Written by AI from the messages${l.summaryAt?`, ${shortD(l.summaryAt)}`:""}.</small>`:""}</fieldset>
+    <fieldset><legend>Summary</legend><p id="lead-sum" style="margin:0;line-height:1.5">${l.summary?esc(l.summary):'<span class="hint">Loading…</span>'}</p><small class="hint">${l.summary?`Written by AI from the messages${l.summaryAt?`, ${shortD(l.summaryAt)}`:""}.`:"Automatic summary from the dates and messages."}</small></fieldset>
     ${l.details?`<fieldset><legend>From the lead form</legend><div style="white-space:pre-wrap;font-size:13px">${esc(l.details)}</div></fieldset>`:""}
     <fieldset><legend>Conversation</legend><div class="tl" id="lead-tl"><div class="hint">Loading…</div></div></fieldset>
     ${FULL?`<fieldset><legend>Lead status</legend><div style="display:flex;gap:8px;flex-wrap:wrap">
