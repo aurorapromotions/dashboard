@@ -128,13 +128,25 @@ service cloud.firestore {
     }
     // Sales tracking from the sales mailbox (Gmail) and GoHighLevel. Written only by the connector,
     // which uses a server key and doesn't go through these rules. The mailbox owner sees their own.
+    // Written by the Sales Sync helper (Google account with IAM access, bypasses these rules).
+    // From the dashboard, anyone with Team Performance access can only ADD a lead by hand (plus its one
+    // "lead added" event); full users can delete such a lead. Nothing else is writable here.
+    function manualAdd() {
+      return perf() != 'none' && request.resource.data.manual == true && request.resource.data.addedBy == email()
+        && request.resource.data.owner is string && request.resource.data.owner.size() > 3;
+    }
     match /salesLeads/{id} {
       allow read: if perf() == 'full' || (perf() == 'limited' && resource.data.owner == email());
-      allow write: if false;
+      allow create: if manualAdd() && (request.resource.data.email == id || request.resource.data.phoneKey == id);
+      allow delete: if perf() == 'full' && resource.data.get('manual', false) == true;
+      allow update: if false;
     }
     match /salesEvents/{id} {
       allow read: if perf() == 'full' || (perf() == 'limited' && resource.data.owner == email());
-      allow write: if false;
+      allow create: if manualAdd() && request.resource.data.kind == 'form' && request.resource.data.channel == 'manual'
+        && existsAfter(/databases/$(database)/documents/salesLeads/$(request.resource.data.leadKey));
+      allow delete: if perf() == 'full' && resource.data.get('manual', false) == true;
+      allow update: if false;
     }
 
     // ---------- Order Acceptance ----------

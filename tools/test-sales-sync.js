@@ -9,6 +9,12 @@ const J = 'jessica@aurorapromotions.ca';
 function world() {
   const db = {}, props = {}, triggers = [], aiCalls = [];
   const S = v => ({ stringValue: v });
+  const T = v => typeof v === 'boolean' ? { booleanValue: v } : typeof v === 'number' ? { integerValue: String(v) } : Array.isArray(v) ? { arrayValue: { values: v.map(T) } } : { stringValue: v };
+  const doc = o => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, T(v)]));
+  // what the dashboard writes when someone adds a lead by hand
+  db['salesLeads/zoe@z.com'] = doc({ manual: true, addedBy: 'ihsan@aurorapromotions.ca', owner: J, name: 'Zoe Z', email: 'zoe@z.com', phone: '', phoneKey: '', company: 'Zed Co', source: 'Phone call',
+    details: '200 mugs', registeredAt: iso(NOW - 5 * D), firstInAt: iso(NOW - 5 * D), lastInAt: iso(NOW - 5 * D), followups: 0, replies: 0, outAt: [], needsReply: true, backfillDone: [] });
+  db['salesEvents/man_1'] = doc({ manual: true, addedBy: 'ihsan@aurorapromotions.ca', owner: J, leadKey: 'zoe@z.com', at: iso(NOW - 5 * D), channel: 'manual', dir: 'in', kind: 'form', via: 'Phone call', details: '200 mugs' });
   db['settings/performance'] = { salesMailboxes: { arrayValue: { values: [{ mapValue: { fields: { email: S(J), person: S(J) } } }] } } };
   let mid = 0;
   const msg = (t, from, to, subject, body = '', extra = {}) => ({ id: 'm' + (++mid), t, from, to, subject, cc: '', replyTo: extra.replyTo || '', body, headers: extra.headers || {} });
@@ -25,6 +31,10 @@ function world() {
     [msg(NOW - 2 * D, 'Supplier <rep@vendor.com>', J, 'Your order shipped', 'Tracking 123'),
      msg(NOW - 2 * D + H, 'Jessica <' + J + '>', 'rep@vendor.com', 'Re: Your order shipped', 'Thanks')],
     [msg(NOW - D, 'Deals <deals@store.com>', J, 'Sale!', '', { headers: { 'List-Unsubscribe': '<x>' } })],
+    // a lead added by hand on NOW-5D: an older email is history, the later follow-up and reply count
+    [msg(NOW - 10 * D, 'Zoe <zoe@z.com>', J, 'Catalogue?', 'Do you have a catalogue?'),
+     msg(NOW - 4 * D, 'Jessica <' + J + '>', 'zoe@z.com', 'Re: Catalogue?', 'Here it is, Zoe.'),
+     msg(NOW - 3 * D, 'Zoe <zoe@z.com>', J, 'Re: Catalogue?', 'Thanks! Quote for 200 mugs please.')],
   ];
   const mkMsg = m => ({ getId: () => m.id, getDate: () => new Date(m.t), getFrom: () => m.from, getTo: () => m.to, getCc: () => m.cc, getReplyTo: () => m.replyTo,
     getSubject: () => m.subject, getPlainBody: () => m.body, isDraft: () => false, getHeader: h => m.headers[h] || '' });
@@ -73,7 +83,11 @@ function world() {
       if (url.endsWith(':commit')) {
         body.writes.forEach(w => {
           if (w.delete) { delete db[nm(w.delete)]; return; }
-          const k = nm(w.update.name), cur = db[k] || {};
+          const k = nm(w.update.name);
+          if (w.currentDocument && w.currentDocument.exists && !db[k]) throw new Error('missing ' + k);
+          const cur = db[k] || {};
+          (w.updateTransforms || []).forEach(t => { const arr = (cur[t.fieldPath] && cur[t.fieldPath].arrayValue.values) || [];
+            t.appendMissingElements.values.forEach(v => { if (!arr.some(x => x.stringValue === v.stringValue)) arr.push(v); }); cur[t.fieldPath] = { arrayValue: { values: arr } }; });
           if (w.updateMask) w.updateMask.fieldPaths.forEach(f => {
             const parts = f.split('.');
             if (parts.length === 1) { cur[f] = w.update.fields[f]; return; }
@@ -127,7 +141,7 @@ assert.strictEqual(ann.replies, 1); assert.strictEqual(ann.lastReplyAt, iso(NOW 
 assert.strictEqual(ann.needsReply, true);
 assert.strictEqual(w.get('salesEvents/gm_m4').snippet, 'Yes, blue please. Can you do 600?');
 assert.strictEqual(w.get('salesEvents/gm_m2').snippet, 'Hi Ann, here are some options.');
-assert.strictEqual(ann.summary, 'AI summary 1');
+assert(/^AI summary \d+$/.test(ann.summary), ann.summary);
 const bob = w.get('salesLeads/bob@client.ca');
 assert(bob && bob.name === 'Bob Client' && bob.phone === '(905) 555-2222' && bob.source === 'Paid Search' && bob.details.includes('T-shirts'), 'bob ' + JSON.stringify(bob));
 // Bob's SMS in GoHighLevel (known there only by phone) lands on his lead
@@ -149,7 +163,14 @@ assert.strictEqual(w.triggers.length, 1);
 const call = w.aiCalls[0];
 assert.strictEqual(call.body.model, 'claude-opus-5-5'); assert.strictEqual(call.body.fallbacks, 'default');
 assert(!('temperature' in call.body)); assert.strictEqual(call.headers['x-api-key'], 'sk-test'); assert.strictEqual(call.headers['anthropic-version'], '2026-10-21');
-assert(call.body.messages[0].content.includes('500 pens'));
+assert(w.aiCalls.some(c => c.body.messages[0].content.includes('500 pens')));
+// the hand-added lead: older email is history; follow-up and reply after it count; looked back once
+const zoe = w.get('salesLeads/zoe@z.com');
+assert(zoe.manual && zoe.addedBy === 'ihsan@aurorapromotions.ca' && zoe.source === 'Phone call' && zoe.registeredAt === iso(NOW - 5 * D), 'zoe ' + JSON.stringify(zoe));
+assert.strictEqual(zoe.followups, 1); assert.strictEqual(zoe.firstOutAt, iso(NOW - 4 * D));
+assert.strictEqual(zoe.replies, 1); assert.strictEqual(zoe.lastReplyAt, iso(NOW - 3 * D)); assert.strictEqual(zoe.needsReply, true);
+assert.deepStrictEqual(zoe.backfillDone, [J]);
+assert(w.get('salesEvents/gm_m10'), 'the older email is kept as history in the conversation');
 // a second, overlapping run must not double count
 const nEv = w.count('salesEvents/'), nLead = w.count('salesLeads/');
 w.props.gmailSince = String(NOW - 4 * D); w.props.ghlSince = String(NOW - 4 * D); w.props.ghlContactsSince = String(NOW - 4 * D);
@@ -160,6 +181,7 @@ w.db['settings/performance'].leadMode = { stringValue: 'all' };
 w.sandbox.syncNow();
 assert(w.get('salesLeads/rep@vendor.com'), 'any-sender mode includes the supplier');
 assert.strictEqual(w.get('salesLeads/ann@acme.com').followups, 2, 'rebuild does not double count');
+assert(w.get('salesEvents/man_1') && w.get('salesLeads/zoe@z.com').followups === 1, 'a rebuild keeps hand-added leads');
 // back to lead emails only; then mark Ann's company as not a lead
 w.db['settings/performance'].leadMode = { stringValue: 'subjects' };
 w.sandbox.syncNow();

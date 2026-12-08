@@ -252,6 +252,7 @@ function renderLog(){
   const mine=ACT.filter(a=>a.owner===me).sort((a,b)=>b.date.localeCompare(a.date)||String(b.createdAt).localeCompare(String(a.createdAt)));
   const today=mine.filter(a=>a.date===TODAY);
   el.innerHTML=`
+    <div class="notice info" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><span style="flex:1;min-width:200px"><b>Got a new lead?</b> A phone call, walk-in, referral, DM or trade-show contact: add it so it's followed up and tracked.</span><button class="ap-btn ap-small ap-primary" type="button" data-addlead>+ Add lead</button></div>
     ${!d&&!FULL?`<div class="notice info">You haven't been put in a department yet, so you see general activity types. Ask an admin to choose your department in Team Performance → Settings.</div>`:""}
     <div class="grid">
       <section class="card c7"><div class="card-h"><h2>What did you do?</h2><span class="hint">Takes less than a minute. Add one line per piece of work.</span></div>
@@ -481,7 +482,7 @@ function syncLine(){
 function salesBlock(){
   if(!connected())return `<div class="notice info"><b>Automatic sales tracking</b> from ${esc(SET.salesMailboxes.map(b=>b.email).join(", ")||"your sales mailbox")} (Gmail) and GoHighLevel will show here once it's connected. Until then, log calls, quotes and follow-ups above.</div>`;
   const s=salesStats(),tgt=+SET.responseTargetHours||0;
-  return syncLine()+`<div class="kpis">
+  return `<div style="display:flex;gap:10px;align-items:flex-start;flex-wrap:wrap"><div style="flex:1;min-width:240px">${syncLine()}</div><button class="ap-btn ap-primary" type="button" data-addlead style="margin-bottom:12px">+ Add lead</button></div><div class="kpis">
     <div class="card kpi"><div class="l">New leads</div><div class="v">${s.newLeads.length}</div><div class="s">${esc(periodLabel())}</div></div>
     <div class="card kpi"><div class="l">Avg first response</div><div class="v" style="font-size:22px">${hours(s.avgWait)}</div><div class="s ${tgt&&s.avgWait!=null?(s.avgWait<=tgt*36e5?"good":"bad"):""}">${tgt?`target ${tgt} h`:`median ${hours(s.medWait)}`}</div></div>
     <div class="card kpi"><div class="l">Follow-ups sent</div><div class="v">${s.manualEmails+s.sms}</div><div class="s">${s.manualEmails} email · ${s.sms} SMS · ${s.auto} automated</div></div>
@@ -494,7 +495,7 @@ function salesMini(){
 }
 function renderSales(){
   const el=$("#v-sales");
-  if(!connected()){el.innerHTML=`<div class="card empty"><h3>Not connected yet</h3>Once a sales mailbox is connected (Settings → Sales mailboxes, then the <a href="../sales-sync/">Sales Sync setup</a>), every lead email (like "New lead from Meta!"), follow-up and reply from Gmail, and every SMS and email in GoHighLevel shows up here automatically.</div>`;return}
+  if(!connected()){el.innerHTML=`<div style="text-align:right;margin-bottom:12px"><button class="ap-btn ap-primary" type="button" data-addlead>+ Add lead</button></div><div class="card empty"><h3>Not connected yet</h3>Once a sales mailbox is connected (Settings → Sales mailboxes, then the <a href="../sales-sync/">Sales Sync setup</a>), every lead email (like "New lead from Meta!"), follow-up and reply from Gmail, and every SMS and email in GoHighLevel shows up here automatically.</div>`;return}
   const s=salesStats(),r=range(ui.period),open=ui.leads==="open";
   const leads=(open?LEADS.filter(l=>leadState(l)==="active"&&leadDate(l)):LEADS.filter(l=>leadDate(l)&&inRange(dayKey(new Date(leadDate(l))),r)))
     .sort((a,b)=>String(leadDate(b)).localeCompare(String(leadDate(a))));
@@ -553,6 +554,7 @@ async function openLead(id){
         ${st==="active"?`<button class="ap-btn ap-small" data-st="won">Won 🎉</button><button class="ap-btn ap-small" data-st="lost">Lost</button><button class="ap-btn ap-small" data-st="stopped">Stop follow-ups</button>`
           :`<span class="pill">${esc(STATE_LABEL[st]||st)}</span><button class="ap-btn ap-small" data-st="active">Reopen</button>`}</div>
         <p class="hint" style="margin:6px 0 0">Won, lost or stopped leads leave the to-do list.</p></fieldset>
+      ${l.manual&&(+l.messageCount||1)<=1?`<fieldset><legend>Added by mistake?</legend><button class="ap-btn ap-small ap-danger" id="ml-del">Delete this lead</button> <span class="hint">Only possible before any message with them is tracked.</span></fieldset>`:""}
       <fieldset><legend>Not a client or lead?</legend><p class="hint" style="margin:0 0 8px">Suppliers, team members and others: remove them from the sales numbers. Undo any time in Settings → Not leads.</p>
       <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="ap-btn ap-small" id="nl-one">Not a lead: just ${esc(l._id)}</button>
       ${dom&&!FREE_MAIL.test(dom)?`<button class="ap-btn ap-small" id="nl-dom">Not a lead: everyone @${esc(dom)}</button>`:""}</div></fieldset>`:""}`,'<button class="ap-btn" id="ld-close">Close</button>');
@@ -562,6 +564,10 @@ async function openLead(id){
     catch(e){APP.toast(err(e))}
   };
   if($("#nl-one"))$("#nl-one").onclick=()=>mark(l._id);
+  if($("#ml-del")){let armed=false;$("#ml-del").onclick=async()=>{if(!armed){armed=true;$("#ml-del").textContent="Click again to delete";return}
+    try{const ev=await db.collection("salesEvents").where("leadKey","==",l._id).get();const b=db.batch();
+      ev.docs.forEach(d=>{if(d.data().manual)b.delete(d.ref)});b.delete(db.collection("salesLeads").doc(l._id));await b.commit();close();APP.toast("Lead deleted")}
+    catch(e){APP.toast(err(e))}}}
   if($("#nl-dom"))$("#nl-dom").onclick=()=>mark(dom);
   $("#drawer-root").querySelectorAll("[data-st]").forEach(b=>b.onclick=async()=>{
     try{await db.doc("settings/performance").set({leadStatus:{...(SET.leadStatus||{}),[l._id]:{s:b.dataset.st,at:new Date().toISOString(),by:me}}},{merge:true});
@@ -570,12 +576,62 @@ async function openLead(id){
   try{
     let q=db.collection("salesEvents").where("leadKey","==",l._id);if(!FULL)q=q.where("owner","==",me);
     const snap=await q.get();const ev=snap.docs.map(d=>d.data()).sort((a,b)=>String(a.at).localeCompare(String(b.at)));
-    const label=e=>e.dir==="in"?(e.kind==="form"?`📥 Lead registered · ${esc(e.via||"form")}`:`⬅ Client · ${e.kind==="sms"?"SMS":"Email"}`)
+    const label=e=>e.dir==="in"?(e.kind==="form"?(e.manual?`✍️ Lead added by ${esc(first(e.addedBy)||"hand")} · ${esc(e.via||"")}`:`📥 Lead registered · ${esc(e.via||"form")}`):`⬅ Client · ${e.kind==="sms"?"SMS":"Email"}`)
       :`${e.auto?"⚙ Automation":"➡ "+esc(first(e.owner)||"Us")} · ${e.kind==="sms"?"SMS":"Email"}`;
-    const via=e=>e.channel==="ghl"?"GoHighLevel":"Gmail";
+    const via=e=>e.channel==="ghl"?"GoHighLevel":e.channel==="manual"?"the dashboard":"Gmail";
     if($("#lead-tl"))$("#lead-tl").innerHTML=ev.map(e=>`<div><span class="t">${fmtDT(e.at)}</span><span><b>${label(e)}</b> <small class="hint">via ${via(e)}</small>${e.subject&&e.kind!=="form"?`<br>${esc(e.subject)}`:""}${e.snippet?`<br><small class="hint">“${esc(e.snippet)}”</small>`:""}</span></div>`).join("")||'<div class="hint">No messages recorded.</div>';
     if(!l.summary&&$("#lead-sum"))$("#lead-sum").textContent=autoSummary(l,ev);
   }catch(e){const t=$("#lead-tl");if(t)t.innerHTML='<div class="hint">Couldn\'t load the conversation.</div>';if(!l.summary&&$("#lead-sum"))$("#lead-sum").textContent=autoSummary(l,[])}
+}
+
+// ----- adding a lead by hand (anyone with Team Performance access) -----
+// Writes the lead plus one "lead added" event; from then on the Sales Sync helper tracks emails/SMS with
+// them like any other lead (and looks back through each sales mailbox for earlier emails with them).
+const LEAD_SOURCES=["Phone call","Walk-in","Referral","Repeat client","Trade show / event","Instagram","Facebook","LinkedIn","Email","Website","Other"];
+function openAddLead(){
+  const sales=[...new Set(SET.salesMailboxes.map(b=>b.person||b.email))];
+  const def=sales.includes(me)?me:(sales[0]||me);
+  const opts=[...new Set([...sales,me])].map(e=>`<option value="${esc(e)}"${e===def?" selected":""}>${esc(nameOf(e))}${e===me?" (me)":""}</option>`).join("");
+  const srcs=[...new Set([...LEAD_SOURCES,...LEADS.map(l=>l.source).filter(Boolean)])];
+  const close=drawer("Add a lead",`<form id="alf" class="stack" novalidate>
+      <div class="fg">
+        <label class="ap-field wide"><span>Name *</span><input id="al-name" maxlength="120" autocomplete="off"></label>
+        <label class="ap-field"><span>Email</span><input id="al-email" type="email" maxlength="200" autocomplete="off" placeholder="client@company.com"></label>
+        <label class="ap-field"><span>Phone</span><input id="al-phone" type="tel" maxlength="40" autocomplete="off"></label>
+        <label class="ap-field"><span>Company</span><input id="al-company" maxlength="150"></label>
+        <label class="ap-field"><span>Source *</span><input id="al-source" list="al-srcs" maxlength="60" placeholder="e.g. Phone call"><datalist id="al-srcs">${srcs.map(x=>`<option value="${esc(x)}">`).join("")}</datalist></label>
+        <label class="ap-field"><span>Came in on</span><input id="al-date" type="date" value="${TODAY}" max="${TODAY}"></label>
+        <label class="ap-field"><span>Handled by</span><select id="al-owner">${opts}</select></label>
+        <label class="ap-field wide"><span>What do they want? (optional)</span><textarea id="al-details" maxlength="1200" placeholder="Products, quantities, dates, budget…"></textarea></label>
+      </div>
+      <p class="hint" style="margin:0">Email or phone is needed so replies and follow-ups can be matched. Emails already exchanged with them show up within about 15 minutes; follow-ups are then due on the usual schedule.</p>
+      <span class="hint late" id="al-msg"></span></form>`,
+    '<button class="ap-btn ap-primary" id="al-save">Add lead</button><button class="ap-btn" id="al-cancel">Cancel</button>');
+  $("#al-cancel").onclick=close;$("#al-name").focus();
+  $("#al-save").onclick=async()=>{
+    const v=id=>($(id).value||"").trim(),msg=t=>{$("#al-msg").textContent=t};
+    const name=v("#al-name"),email=v("#al-email").toLowerCase(),phone=v("#al-phone"),source=v("#al-source"),date=v("#al-date")||TODAY;
+    const digits=phone.replace(/\D/g,""),pk=digits.length>=8?"+"+(digits.length===10?"1"+digits:digits):"";
+    if(!name)return msg("Add the lead's name.");
+    if(email&&!/^[^\s@\/]+@[^\s@\/]+\.[^\s@\/]+$/.test(email))return msg("That email doesn't look right.");
+    if(phone&&!pk)return msg("That phone number looks too short.");
+    if(!email&&!pk)return msg("Add an email or a phone number.");
+    if(!source)return msg("Where did the lead come from?");
+    if(date>TODAY)return msg("Pick a date up to today.");
+    const key=email||pk;
+    if(LEADS.some(l=>l._id===key))return msg("This person is already a lead. Find them on the Sales tab.");
+    if(isNotLead(key))return msg("This address is on the Not leads list (Settings).");
+    const now=new Date().toISOString(),at=date===TODAY?now:new Date(date+"T12:00").toISOString();
+    const owner=$("#al-owner").value||me,details=v("#al-details").slice(0,1200);
+    const lead={manual:true,addedBy:me,owner,name:name.slice(0,120),email,phone:phone.slice(0,40),phoneKey:pk,company:v("#al-company").slice(0,150),source:source.slice(0,60),details,
+      registeredAt:at,firstInAt:at,lastInAt:at,lastInVia:source.slice(0,60),firstOutAt:"",firstResponseAt:"",lastOutAt:"",lastOutVia:"",lastReplyAt:"",
+      replies:0,followups:0,outAt:[],autoCount:0,lastAutoAt:"",messageCount:1,needsReply:true,knownBefore:false,backfillDone:[],createdAt:now,updatedAt:now};
+    const ev={manual:true,addedBy:me,owner,leadKey:key,at,channel:"manual",dir:"in",kind:"form",auto:false,firstContact:true,subject:"",via:source.slice(0,60),snippet:"",details};
+    $("#al-save").disabled=true;
+    try{const b=db.batch();b.set(db.collection("salesLeads").doc(key),lead);b.set(db.collection("salesEvents").doc("man_"+Date.now().toString(36)+Math.random().toString(36).slice(2,8)),ev);await b.commit();
+      close();APP.toast(owner===me||FULL?`Lead added: ${name}`:`Lead added: ${nameOf(owner)} will follow up`);}
+    catch(e){$("#al-save").disabled=false;msg(e&&e.code==="permission-denied"?"Couldn't add it: this person may already be a lead (handled by someone else), or the database rules need updating (Handbook → Team Performance).":err(e))}
+  };
 }
 
 // ----- settings (full) -----
@@ -703,6 +759,7 @@ document.querySelector("main").addEventListener("click",e=>{
   if(e.target.closest("a[href]"))return;
   const en=e.target.closest("[data-entry]");if(en){openEntry(en.dataset.entry);return}
   const p=e.target.closest("[data-person]");if(p){openPerson(p.dataset.person);return}
+  const al=e.target.closest("[data-addlead]");if(al){openAddLead();return}
   const lv=e.target.closest("[data-leads]");if(lv){ui.leads=lv.dataset.leads;saveUi();render();return}
   const l=e.target.closest("[data-lead]");if(l)openLead(l.dataset.lead);
 });

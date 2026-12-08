@@ -12,7 +12,8 @@
  *  - an email whose subject contains a lead phrase ("New lead from Paid Search!") is a new lead;
  *    name, email, phone and details are read from the email body, the source is the text after the phrase;
  *  - new GoHighLevel contacts are new leads;
- *  - optionally ("Also any new sender") anyone new who writes in.
+ *  - optionally ("Also any new sender") anyone new who writes in;
+ *  - leads added by hand in the dashboard (each mailbox also looks back 180 days for emails with them).
  * After that, emails/SMS sent to the lead count as follow-ups and their answers as replies.
  *
  * Reads only. Never sends, changes or deletes email, messages or contacts.
@@ -74,9 +75,12 @@ function syncNow() {
     var rebuilt = ctx.p.leadSig !== ctx.leadSig ? safe_(function () { return rebuild_(ctx); }) : null;
     if (!rebuilt || rebuilt.ok) {
       res.gmail = safe_(function () { return syncGmail_(ctx, batch); });
+      var back = safe_(function () { return backfillManual_(ctx, batch); });
+      if (back.msg) res.gmail.msg += ' · ' + back.msg;
       res.ghl = (ctx.ghlKey && ctx.ghlLocation) ? safe_(function () { return syncGhl_(ctx, batch); }) : { ok: true, off: true, msg: 'not on this mailbox' };
     } else { res.gmail = rebuilt; res.ghl = { ok: true, off: true, msg: 'waiting' }; }
     var saved = safe_(function () { return save_(ctx, batch); });
+    if (saved.ok && ctx.backfilled && ctx.backfilled.length) safe_(function () { markBackfilled_(ctx); return { ok: true }; });
     var cleaned = safe_(function () { return cleanNotLeads_(ctx); });
     if (cleaned.msg) saved.msg += ' · ' + cleaned.msg;
     var ai = ctx.aiKey ? safe_(function () { return staleSummaries_(ctx); }) : null;
@@ -119,7 +123,7 @@ function outOfTime_(ctx) { return Date.now() - ctx.started > CFG.maxRunMs; }
 function rebuild_(ctx) {
   var ids = fsQueryIds_('salesEvents', 'mailbox', ctx.mailbox);
   // data written before mailboxes were tracked (version 1) has no mailbox field
-  fsQuery_('salesEvents', 'owner', ctx.owner, ['mailbox']).forEach(function (d) { if (!d.data.mailbox) ids.push(d.id); });
+  fsQuery_('salesEvents', 'owner', ctx.owner, ['mailbox', 'manual']).forEach(function (d) { if (!d.data.mailbox && !d.data.manual) ids.push(d.id); });
   var writes = ids.map(function (id) { return { delete: docName_('salesEvents/' + id) }; });
   fsCommit_(writes);
   var gone = 0;
@@ -129,6 +133,38 @@ function rebuild_(ctx) {
   ['gmailSince', 'ghlSince', 'ghlContactsSince'].forEach(function (k) { delete ctx.p[k]; ctx.props.deleteProperty(k); });
   ctx.props.setProperty('leadSig', ctx.leadSig);
   return { ok: true, msg: ids.length ? 'rebuilt with the current lead rules (' + gone + ' old contacts removed)' : '' };
+}
+
+// ----- leads added by hand in the dashboard -----
+/** Emails this mailbox already exchanged with a lead someone added by hand (once per lead per mailbox). */
+function backfillManual_(ctx, batch) {
+  var mine = {}; mine[ctx.mailbox] = 1;
+  GmailApp.getAliases().forEach(function (a) { mine[lc_(a)] = 1; });
+  var todo = fsQuery_('salesLeads', 'manual', true).filter(function (d) { return (d.data.backfillDone || []).indexOf(ctx.mailbox) < 0; }).slice(0, 15);
+  var n = 0; ctx.backfilled = [];
+  todo.forEach(function (d) {
+    if (outOfTime_(ctx)) return;
+    var email = lc_(d.data.email);
+    if (email && !ignoredKey_(ctx, email)) {
+      GmailApp.search('(from:' + email + ' OR to:' + email + ' OR cc:' + email + ') newer_than:180d -in:chats -in:spam -in:trash -in:drafts', 0, 50).forEach(function (th) {
+        th.getMessages().forEach(function (m) {
+          if (m.isDraft()) return;
+          var from = addr_(m.getFrom()), at = m.getDate().toISOString(), subject = String(m.getSubject() || '').slice(0, 150);
+          var base = { id: 'gm_' + m.getId(), key: d.id, at: at, channel: 'gmail', auto: false, subject: subject, mailbox: ctx.mailbox, snippet: snippet_(m.getPlainBody()) };
+          if (from.email === email) { addEvent_(batch, ext_(base, { dir: 'in', kind: 'email', via: 'Gmail' }), {}); n++; }
+          else if (mine[from.email] && addrs_(m.getTo() + ',' + m.getCc()).some(function (a) { return a.email === email; })) { addEvent_(batch, ext_(base, { dir: 'out', kind: 'email' }), {}); n++; }
+        });
+      });
+    }
+    ctx.backfilled.push(d.id);
+  });
+  return { ok: true, msg: ctx.backfilled.length ? 'looked back for ' + ctx.backfilled.length + ' added leads (' + n + ' emails)' : '' };
+}
+function markBackfilled_(ctx) {
+  fsCommit_(ctx.backfilled.map(function (k) {
+    return { update: { name: docName_('salesLeads/' + k), fields: {} }, updateMask: { fieldPaths: [] }, currentDocument: { exists: true },
+      updateTransforms: [{ fieldPath: 'backfillDone', appendMissingElements: { values: [{ stringValue: ctx.mailbox }] } }] };
+  }));
 }
 
 // ----- not leads (suppliers, team on other addresses…) -----
@@ -450,6 +486,7 @@ function save_(ctx, batch) {
     if (!lead) newLeads++;
     var r = rollup_(ctx, base, info, old, mineEv);
     summarize_(ctx, r.lead, old.concat(mineEv));
+    delete r.lead.backfillDone; // only ever appended to (markBackfilled_), so two mailboxes can't overwrite each other
     writes.push({ update: { name: docName_('salesLeads/' + k), fields: toFs_(r.lead).mapValue.fields }, updateMask: { fieldPaths: Object.keys(r.lead) } });
     r.events.forEach(function (e) {
       var doc = { owner: ctx.owner, mailbox: e.mailbox || ctx.mailbox, leadKey: k, at: e.at, channel: e.channel, dir: e.dir, kind: e.kind, auto: !!e.auto,
@@ -489,12 +526,14 @@ function rollup_(ctx, base, info, oldEvents, newEvents) {
     var e = x.e;
     if (e.dir === 'in') {
       if (e.kind === 'form') { if (!x.old) e.firstContact = e === form; lastIn = e.at; lastInVia = e.via || 'Form'; return; }
+      if (regAt && e.at < regAt) { if (!x.old) e.firstContact = false; return; } // before the lead registered: history only
       var isFirst = !regAt && !lead.knownBefore && !firstIn;
       if (isFirst) firstIn = e.at; else { replies++; lastReply = e.at; }
       if (!x.old) e.firstContact = isFirst;
       lastIn = e.at; lastInVia = e.via || (e.channel === 'ghl' ? (e.kind === 'sms' ? 'GHL SMS' : 'GHL email') : 'Gmail');
     } else if (e.dir === 'out') {
       if (!x.old) e.firstContact = !regAt && !firstIn && !lastOut && !lastAuto && !lastIn;
+      if (regAt && e.at < regAt) return; // before the lead registered: history only
       if (e.auto) { lastAuto = e.at; autos++; return; }
       outs.push(e.at); lastOut = e.at; lastOutVia = e.kind === 'sms' ? 'SMS' : 'Email';
       if (!firstOut && (!(regAt || firstIn) || e.at >= (regAt || firstIn))) firstOut = e.at;
