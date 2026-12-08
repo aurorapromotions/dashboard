@@ -156,6 +156,8 @@ const TODAY=dayKey(new Date());
 const DEF={
   salesMailbox:"jessica@aurorapromotions.ca",
   responseTargetHours:"",
+  leadSubjects:["New lead from"],leadMode:"subjects",
+  followupDays:[1,2,3,5,7,9,11,13,15,17,19,21,28,35,42,49,56,70,84],followupThen:30,
   departments:[
     {id:"sales",name:"Sales",types:["Call","Email follow-up","SMS","Quote sent","Meeting","Order won","Other"],platforms:[]},
     {id:"social",name:"Social Media",types:["Image post","Video / reel","Story","Article","Blog post","Other"],platforms:["Facebook","Instagram","LinkedIn","YouTube","Pinterest","TikTok","Website blog"]},
@@ -164,7 +166,7 @@ const DEF={
   ],
   people:{},targets:{},
 };
-let SET=structuredClone(DEF),NAMES={},MEMBERS=[],ACT=[],LEADS=[],EVENTS=[],RAW_LEADS=[],RAW_EVENTS=[];
+let RAW_SET={},SET=structuredClone(DEF),NAMES={},MEMBERS=[],ACT=[],LEADS=[],EVENTS=[],RAW_LEADS=[],RAW_EVENTS=[];
 // "Not leads" (suppliers, team members on other addresses…): hidden here at once; the Sales Sync helper
 // skips them from then on and deletes what it already saved. Entries are emails, +phones or domains.
 const FREE_MAIL=/^(gmail|googlemail|yahoo|ymail|hotmail|outlook|live|msn|icloud|me|aol|proton|protonmail|gmx|rogers|bell|shaw|telus|sympatico)\./;
@@ -199,7 +201,7 @@ const err=e=>e&&e.code==="permission-denied"?"You don't have permission to do th
 const deptOf=e=>SET.people[e]||"";
 const dept=id=>SET.departments.find(d=>d.id===id);
 const myDept=()=>dept(deptOf(me));
-const isMailboxOwner=()=>me===String(SET.salesMailbox||"").toLowerCase();
+const isMailboxOwner=()=>(SET.salesMailboxes||[]).some(b=>b.email===me||b.person===me);
 const canSales=()=>FULL||isMailboxOwner();
 const qty=a=>Math.max(1,Math.round(+a.qty||1));
 function hours(ms){if(ms==null||!isFinite(ms))return "—";const h=ms/36e5;if(h<1)return `${Math.max(1,Math.round(h*60))} min`;if(h<48)return `${Math.round(h*10)/10} h`;return `${Math.round(h/24*10)/10} days`}
@@ -421,87 +423,159 @@ function openPerson(e){
   $("#drawer-root").querySelectorAll("[data-entry]").forEach(x=>x.addEventListener("click",()=>{close();openEntry(x.dataset.entry)}));
 }
 
-// ----- sales: Jessica's mailbox + GHL, written by the connector -----
+// ----- sales: sales mailboxes (Gmail) + GoHighLevel, written by the Sales Sync helper (docs/sales-sync) -----
+const startDay=v=>{const d=new Date(v);d.setHours(0,0,0,0);return d};
+const daysBetween=(a,b)=>Math.round((startDay(b)-startDay(a))/864e5);
+const shortD=v=>v?new Date(v).toLocaleDateString("en-CA",{month:"short",day:"numeric"}):"—";
+const leadDate=l=>l.registeredAt||l.firstInAt||"";
+const leadName=l=>l.name||l.email||l.phone||l._id;
+const leadState=l=>((SET.leadStatus||{})[l._id]||{}).s||"active";
+const STATE_LABEL={won:"Won",lost:"Lost",stopped:"Follow-ups stopped"};
+const scheduleText=()=>{const d=SET.followupDays;return `Day ${d.join(", ")}, then every ${SET.followupThen} days`};
+// What a lead needs next. Day 1 = the day the lead registered (or the client's last reply, which restarts
+// the schedule); follow-up N is due on the Nth schedule day. Only emails/SMS sent by hand count.
+function nextStep(l){
+  const st=leadState(l);if(st!=="active")return {kind:"closed",label:STATE_LABEL[st]||st};
+  if(l.needsReply)return {kind:"reply",first:!l.firstOutAt,since:l.lastInAt,late:Math.max(0,daysBetween(l.lastInAt,new Date())),sort:new Date(l.lastInAt)-0};
+  const anchor=[leadDate(l),l.lastReplyAt].filter(Boolean).sort().pop();
+  if(!anchor)return {kind:"none"};
+  const sch=SET.followupDays,outs=(l.outAt||[]).filter(t=>t>=anchor).length;
+  const day=outs<sch.length?sch[outs]:sch[sch.length-1]+(outs-sch.length+1)*SET.followupThen;
+  const due=startDay(anchor);due.setDate(due.getDate()+day-1);
+  return {kind:"followup",n:outs+1,day,due,late:daysBetween(due,new Date()),sort:due-0};
+}
+const isDue=x=>x.kind==="reply"||(x.kind==="followup"&&x.late>=0);
+function stepPill(x){
+  if(x.kind==="closed")return `<span class="pill">${esc(x.label)}</span>`;
+  if(x.kind==="reply")return `<span class="pill crit">${x.first?"First response needed":"Client is waiting for a reply"}${x.late?` · ${plural(x.late,"day")}`:""}</span>`;
+  if(x.kind==="followup"){
+    if(x.late>0)return `<span class="pill crit">Follow-up ${x.n} overdue · ${plural(x.late,"day")}</span>`;
+    if(x.late===0)return `<span class="pill warn">Follow-up ${x.n} due today</span>`;
+    return `<span class="pill info">Follow-up ${x.n} on ${shortD(x.due)}</span>`;
+  }
+  return '<span class="hint">—</span>';
+}
 function salesStats(){
   const r=range(ui.period),inR=iso=>iso&&inRange(dayKey(new Date(iso)),r);
-  const newLeads=LEADS.filter(l=>inR(l.firstInAt));
-  const answered=newLeads.filter(l=>l.firstResponseAt);
-  const waits=answered.map(l=>new Date(l.firstResponseAt)-new Date(l.firstInAt)).filter(x=>x>=0).sort((a,b)=>a-b);
-  const ev=EVENTS.filter(x=>inR(x.at));
-  const out=ev.filter(x=>x.dir==="out"),manual=out.filter(x=>!x.auto);
-  return {newLeads,answered,avgWait:waits.length?waits.reduce((a,b)=>a+b,0)/waits.length:null,medWait:waits.length?waits[Math.floor(waits.length/2)]:null,
-    replies:ev.filter(x=>x.dir==="in"&&!x.firstContact).length,manualEmails:manual.filter(x=>x.kind==="email").length,sms:manual.filter(x=>x.kind==="sms").length,
-    auto:out.filter(x=>x.auto).length,waiting:LEADS.filter(l=>l.needsReply).sort((a,b)=>String(a.lastInAt).localeCompare(String(b.lastInAt)))};
+  const newLeads=LEADS.filter(l=>inR(leadDate(l)));
+  const waits=newLeads.filter(l=>l.firstOutAt).map(l=>new Date(l.firstOutAt)-new Date(leadDate(l))).filter(x=>x>=0).sort((a,b)=>a-b);
+  const ev=EVENTS.filter(x=>inR(x.at)),out=ev.filter(x=>x.dir==="out"),manual=out.filter(x=>!x.auto);
+  const due=LEADS.map(l=>({l,x:nextStep(l)})).filter(o=>isDue(o.x)).sort((a,b)=>a.x.sort-b.x.sort);
+  return {newLeads,avgWait:waits.length?waits.reduce((a,b)=>a+b,0)/waits.length:null,medWait:waits.length?waits[Math.floor(waits.length/2)]:null,
+    replies:ev.filter(x=>x.dir==="in"&&x.kind!=="form"&&!x.firstContact).length,manualEmails:manual.filter(x=>x.kind==="email").length,sms:manual.filter(x=>x.kind==="sms").length,
+    auto:out.filter(x=>x.auto).length,due,overdue:due.filter(o=>o.x.kind==="reply"?o.x.late>0:o.x.late>0).length};
 }
-const connected=()=>LEADS.length>0||EVENTS.length>0||!!(SET.sync&&SET.sync.at);
-// status line written by the Sales Sync helper (docs/sales-sync) on every run
+const syncList=()=>{const list=Object.values(SET.syncs||{}).filter(y=>y&&y.at);
+  if(!list.length&&SET.sync&&SET.sync.at)list.push(Object.assign({mailbox:SET.salesMailbox,owner:SET.salesMailbox},SET.sync));return list};
+const connected=()=>LEADS.length>0||EVENTS.length>0||syncList().length>0;
+// one status line per mailbox (managers see all, plus mailboxes not connected yet)
 function syncLine(){
-  const y=SET.sync;if(!y||!y.at)return "";
-  const ago=Date.now()-new Date(y.at),late=ago>2*36e5;
-  const part=(n,x)=>!x?"":x.off?`${n}: not set up`:x.ok?`${n} ✓`:`<span class="late">${n}: problem</span>`;
-  const prob=[y.gmail,y.ghl,y.saved].filter(x=>x&&!x.ok).map(x=>esc(x.msg||"")).join(" · ");
-  return `<p class="hint" style="margin:0 0 12px">Automatic sync last ran <b class="${late?"late":""}">${hours(ago)} ago</b> · ${[part("Gmail",y.gmail),part("GoHighLevel",y.ghl)].filter(String).join(" · ")}${late?' · <span class="late">it should run every 15 minutes, see Handbook → Sales Sync</span>':""}${FULL&&prob?`<br><small>${prob}</small>`:""}</p>`;
+  const list=syncList().filter(y=>FULL||y.owner===me||y.mailbox===me),seen=new Set(list.map(y=>y.mailbox));
+  const part=(n,x)=>!x||x.off?"":x.ok?`${n} ✓`:`<span class="late">${n}: problem</span>`;
+  const rows=list.map(y=>{const ago=Date.now()-new Date(y.at),late=ago>2*36e5;
+    const prob=[y.gmail,y.ghl,y.saved].filter(x=>x&&!x.ok).map(x=>esc(x.msg||"")).join(" · ");
+    return `<b>${esc(y.mailbox||"")}</b>: checked <b class="${late?"late":""}">${hours(ago)} ago</b> · ${[part("Gmail",y.gmail),part("GoHighLevel",y.ghl)].filter(String).join(" · ")}${late?' · <span class="late">should run every 15 minutes (Handbook → Sales Sync)</span>':""}${FULL&&prob?` <small>(${prob})</small>`:""}`});
+  if(FULL)SET.salesMailboxes.filter(b=>!seen.has(b.email)).forEach(b=>rows.push(`<b>${esc(b.email)}</b>: <span class="late">not connected yet</span> · <a href="../sales-sync/">set it up</a>`));
+  return rows.length?`<p class="hint" style="margin:0 0 12px;line-height:1.7">${rows.join("<br>")}</p>`:"";
 }
 function salesBlock(){
-  if(!connected())return `<div class="notice info"><b>Automatic sales tracking</b> from ${esc(SET.salesMailbox)} (Gmail) and GoHighLevel will show here once it's connected. Until then, log calls, quotes and follow-ups above.</div>`;
+  if(!connected())return `<div class="notice info"><b>Automatic sales tracking</b> from ${esc(SET.salesMailboxes.map(b=>b.email).join(", ")||"your sales mailbox")} (Gmail) and GoHighLevel will show here once it's connected. Until then, log calls, quotes and follow-ups above.</div>`;
   const s=salesStats(),tgt=+SET.responseTargetHours||0;
   return syncLine()+`<div class="kpis">
     <div class="card kpi"><div class="l">New leads</div><div class="v">${s.newLeads.length}</div><div class="s">${esc(periodLabel())}</div></div>
     <div class="card kpi"><div class="l">Avg first response</div><div class="v" style="font-size:22px">${hours(s.avgWait)}</div><div class="s ${tgt&&s.avgWait!=null?(s.avgWait<=tgt*36e5?"good":"bad"):""}">${tgt?`target ${tgt} h`:`median ${hours(s.medWait)}`}</div></div>
     <div class="card kpi"><div class="l">Follow-ups sent</div><div class="v">${s.manualEmails+s.sms}</div><div class="s">${s.manualEmails} email · ${s.sms} SMS · ${s.auto} automated</div></div>
-    <div class="card kpi"><div class="l">Waiting for a reply</div><div class="v ${s.waiting.length?"late":""}">${s.waiting.length}</div><div class="s ${s.waiting.length?"bad":"good"}">${s.waiting.length?"clients wrote, not answered yet":"nobody waiting"}</div></div></div>`;
+    <div class="card kpi"><div class="l">To do today</div><div class="v ${s.due.length?"late":""}">${s.due.length}</div><div class="s ${s.overdue?"bad":"good"}">${s.due.length?`${s.overdue} overdue · replies and follow-ups due`:"nothing due"}</div></div></div>`;
 }
 function salesMini(){
-  if(!connected())return `<p class="hint" style="margin:12px 0 0">Automatic tracking of ${esc(SET.salesMailbox)} (Gmail + GoHighLevel) isn't connected yet.</p>`;
+  if(!connected())return `<p class="hint" style="margin:12px 0 0">Automatic sales tracking (Gmail + GoHighLevel) isn't connected yet.</p>`;
   const s=salesStats();
-  return `<p class="hint" style="margin:12px 0 0">From ${esc(SET.salesMailbox)} + GoHighLevel ${esc(periodLabel())}: <b>${s.newLeads.length}</b> new leads · first response avg <b>${hours(s.avgWait)}</b> · <b>${s.manualEmails+s.sms}</b> follow-ups · <b class="${s.waiting.length?"late":""}">${s.waiting.length}</b> waiting for a reply.</p>`;
+  return `<p class="hint" style="margin:12px 0 0">From the sales mailboxes + GoHighLevel ${esc(periodLabel())}: <b>${s.newLeads.length}</b> new leads · first response avg <b>${hours(s.avgWait)}</b> · <b>${s.manualEmails+s.sms}</b> follow-ups · <b class="${s.due.length?"late":""}">${s.due.length}</b> to do today.</p>`;
 }
 function renderSales(){
   const el=$("#v-sales");
-  if(!connected()){el.innerHTML=`<div class="card empty"><h3>Not connected yet</h3>Once the connector is set up, every lead that writes to <b>${esc(SET.salesMailbox)}</b>, every reply and follow-up from Gmail, and every SMS and email in GoHighLevel shows up here automatically, credited to ${esc(nameOf(SET.salesMailbox)||"Jessica")}.</div>`;return}
-  const s=salesStats(),r=range(ui.period);
-  const leads=LEADS.filter(l=>l.firstInAt&&inRange(dayKey(new Date(l.firstInAt)),r)).sort((a,b)=>String(b.firstInAt).localeCompare(String(a.firstInAt)));
+  if(!connected()){el.innerHTML=`<div class="card empty"><h3>Not connected yet</h3>Once a sales mailbox is connected (Settings → Sales mailboxes, then the <a href="../sales-sync/">Sales Sync setup</a>), every lead email (like "New lead from Meta!"), follow-up and reply from Gmail, and every SMS and email in GoHighLevel shows up here automatically.</div>`;return}
+  const s=salesStats(),r=range(ui.period),open=ui.leads==="open";
+  const leads=(open?LEADS.filter(l=>leadState(l)==="active"&&leadDate(l)):LEADS.filter(l=>leadDate(l)&&inRange(dayKey(new Date(leadDate(l))),r)))
+    .sort((a,b)=>String(leadDate(b)).localeCompare(String(leadDate(a))));
   const src={};s.newLeads.forEach(l=>{const k=l.source||"Email";src[k]=(src[k]||0)+1});
+  const what=o=>o.x.kind==="reply"?(o.x.first?"New lead: send the first response":"Client wrote: reply"):`Follow-up ${o.x.n} (day ${o.x.day})`;
+  const when=o=>o.x.kind==="reply"?`waiting ${hours(Date.now()-new Date(o.x.since))}`:o.x.late>0?`<span class="late">${plural(o.x.late,"day")} overdue</span>`:"today";
   el.innerHTML=salesBlock()+`
     <div class="grid">
-      <section class="card c8"><div class="card-h"><h2>Needs a reply</h2><span class="hint">Client wrote last and hasn't been answered</span></div>
-        <div class="card-b">${s.waiting.length?`<div class="tw"><table><thead><tr><th>Client</th><th>Wrote</th><th>Waiting</th><th>Via</th></tr></thead><tbody>${s.waiting.map(l=>`<tr class="click" data-lead="${esc(l._id)}">
-          <td><b>${esc(l.name||l.email||l.phone)}</b><small>${esc(l.company||l.email||"")}</small></td><td class="nowrap">${fmtDT(l.lastInAt)}</td><td class="nowrap late">${hours(Date.now()-new Date(l.lastInAt))}</td><td>${esc(l.lastInVia||"")}</td></tr>`).join("")}</tbody></table></div>`
-          :'<div class="empty" style="padding:18px 0">Everyone has been answered. 🎉</div>'}</div></section>
+      <section class="card c8"><div class="card-h"><h2>To do today</h2><span class="hint">Replies owed and follow-ups due on the schedule</span></div>
+        <div class="card-b">${s.due.length?`<div class="tw"><table><thead><tr><th>Lead</th><th>What's needed</th><th>When</th><th>Last email sent</th><th>Client replied</th></tr></thead><tbody>${s.due.map(o=>`<tr class="click" data-lead="${esc(o.l._id)}">
+          <td><b>${esc(leadName(o.l))}</b><small>${esc(o.l.source||o.l.company||o.l.email||"")}</small></td><td>${esc(what(o))}</td><td class="nowrap">${when(o)}</td>
+          <td class="nowrap">${o.l.lastOutAt?fmtDT(o.l.lastOutAt):"Not yet"}</td><td class="nowrap">${o.l.replies?`Yes · ${shortD(o.l.lastReplyAt)}`:"Not yet"}</td></tr>`).join("")}</tbody></table></div>`
+          :'<div class="empty" style="padding:18px 0">Nothing due. Every lead has been answered and followed up. 🎉</div>'}</div></section>
       <section class="card c4"><div class="card-h"><h2>Where leads came from</h2><span class="hint">${esc(periodLabel())}</span></div><div class="card-b">${brk(Object.entries(src).sort((a,b)=>b[1]-a[1]))}</div></section>
-      <section class="card c12"><div class="card-h"><h2>Leads ${esc(periodLabel())}</h2><span class="hint">Click a lead for its full timeline</span></div>
-        <div class="card-b">${leads.length?`<div class="tw"><table><thead><tr><th>Lead</th><th>Source</th><th>Came in</th><th>First response</th><th class="num">Follow-ups</th><th class="num">Replies</th><th>Status</th></tr></thead><tbody>
-          ${leads.map(l=>{const w=l.firstResponseAt?new Date(l.firstResponseAt)-new Date(l.firstInAt):null;
-            return `<tr class="click" data-lead="${esc(l._id)}"><td><b>${esc(l.name||l.email||l.phone)}</b><small>${esc(l.company||l.email||l.phone||"")}</small></td><td>${esc(l.source||"Email")}</td>
-            <td class="nowrap">${fmtDT(l.firstInAt)}</td><td class="nowrap">${w==null?'<span class="pill crit">Not yet</span>':hours(w)}</td><td class="num">${+l.followups||0}</td><td class="num">${+l.replies||0}</td>
-            <td>${l.needsReply?'<span class="pill crit">Needs reply</span>':l.replies?'<span class="pill good">In conversation</span>':l.firstResponseAt?'<span class="pill info">Waiting on client</span>':'<span class="pill warn">New</span>'}</td></tr>`}).join("")}</tbody></table></div>`
-          :'<div class="empty" style="padding:18px 0">No new leads in this period.</div>'}</div></section>
+      <section class="card c12"><div class="card-h"><h2>${open?"All open leads":`Leads registered ${esc(periodLabel())}`}</h2>
+          <span class="seg" role="group" aria-label="Which leads" style="margin-left:auto"><button data-leads="period" aria-pressed="${!open}">${esc(periodLabel())}</button><button data-leads="open" aria-pressed="${open}">All open</button></span></div>
+        <div class="card-b">${leads.length?`<div class="tw"><table><thead><tr><th>Lead</th><th>Source</th><th>Registered</th><th>First email</th><th>Last email sent</th><th>Client replied</th><th class="num">Follow-ups</th><th>Next step</th></tr></thead><tbody>
+          ${leads.map(l=>{const w=l.firstOutAt?new Date(l.firstOutAt)-new Date(leadDate(l)):null;
+            return `<tr class="click" data-lead="${esc(l._id)}"><td><b>${esc(leadName(l))}</b><small>${esc(l.company||l.email||l.phone||"")}</small></td><td>${esc(l.source||"Email")}</td>
+            <td class="nowrap">${fmtDT(leadDate(l))}</td><td class="nowrap">${l.firstOutAt?`${shortD(l.firstOutAt)} <small>${hours(w)} later</small>`:'<span class="late">Not yet</span>'}</td>
+            <td class="nowrap">${l.lastOutAt?fmtDT(l.lastOutAt):"—"}</td><td class="nowrap">${l.replies?`<span class="good">Yes</span> · ${shortD(l.lastReplyAt)}`:"Not yet"}</td>
+            <td class="num">${+l.followups||0}</td><td>${stepPill(nextStep(l))}</td></tr>`}).join("")}</tbody></table></div>`
+          :`<div class="empty" style="padding:18px 0">${open?"No open leads.":"No new leads in this period."}</div>`}
+          <p class="hint" style="margin:10px 0 0">Follow-up schedule: ${esc(scheduleText())}. Day 1 is the day the lead registered; a reply from the client restarts it.${FULL?' Change it in Settings.':""}</p></div></section>
     </div>`;
+}
+// a short summary of the conversation so far (the AI one from the helper when it's switched on)
+function autoSummary(l,ev){
+  const rep=first(l.owner)||"We",ins=ev.filter(x=>x.dir==="in"&&x.kind!=="form"),lastIn=ins[ins.length-1];
+  const wants=String(l.details||"").split("\n").map(x=>x.replace(/^[^:]{1,40}:\s*/,"").trim()).filter(Boolean)[0];
+  const s=[];
+  s.push(l.registeredAt?`Registered ${shortD(l.registeredAt)} via ${l.source||"a lead email"}.`:leadDate(l)?`First wrote ${shortD(leadDate(l))}.`:"Existing contact (wrote before tracking began).");
+  if(wants)s.push(`Asked about: ${wants.slice(0,140)}.`);
+  s.push(l.followups?`${rep} sent ${plural(+l.followups,"follow-up")} (first ${shortD(l.firstOutAt)}, last ${shortD(l.lastOutAt)})${l.autoCount?`, plus ${l.autoCount} automated`:""}.`:`No follow-up sent yet${l.autoCount?` (${l.autoCount} automated)`:""}.`);
+  s.push(l.replies?`The client replied ${plural(+l.replies,"time")}, last on ${shortD(l.lastReplyAt)}${lastIn&&lastIn.snippet?`: “${lastIn.snippet.slice(0,160)}${lastIn.snippet.length>160?"…":""}”`:"."}`:"No reply from the client yet.");
+  return s.join(" ");
 }
 async function openLead(id){
   const l=LEADS.find(x=>x._id===id);if(!l)return;
-  const dom=(String(l._id).split("@")[1]||"").toLowerCase();
-  const close=drawer(esc(l.name||l.email||l.phone),`<div class="fg">
-      <label class="ap-field"><span>Email</span><div class="ro">${esc(l.email||"—")}</div></label><label class="ap-field"><span>Phone</span><div class="ro">${esc(l.phone||"—")}</div></label>
-      <label class="ap-field"><span>Source</span><div class="ro">${esc(l.source||"Email")}</div></label><label class="ap-field"><span>Came in</span><div class="ro">${!l.firstInAt&&l.knownBefore?"Existing contact (before tracking began)":fmtDT(l.firstInAt)}</div></label>
-      <label class="ap-field"><span>First response</span><div class="ro">${l.firstResponseAt?`${fmtDT(l.firstResponseAt)} (${hours(new Date(l.firstResponseAt)-new Date(l.firstInAt))})`:"Not yet"}</div></label></div>
-    <fieldset><legend>Timeline</legend><div class="tl" id="lead-tl"><div class="hint">Loading…</div></div></fieldset>
-    ${FULL?`<fieldset><legend>Not a client or lead?</legend><p class="hint" style="margin:0 0 8px">Suppliers, team members and others: remove them from the sales numbers. Undo any time in Settings → Not leads.</p>
+  const dom=(String(l._id).split("@")[1]||"").toLowerCase(),x=nextStep(l),st=leadState(l);
+  const w=l.firstOutAt&&leadDate(l)?new Date(l.firstOutAt)-new Date(leadDate(l)):null;
+  const f=(k,v)=>`<label class="ap-field"><span>${k}</span><div class="ro">${v}</div></label>`;
+  const close=drawer(esc(leadName(l)),`<div class="fg">
+      ${f("Email",esc(l.email||"—"))}${f("Phone",esc(l.phone||"—"))}${f("Company",esc(l.company||"—"))}${f("Source",esc(l.source||"Email"))}
+      ${f("Registered",l.registeredAt?fmtDT(l.registeredAt):leadDate(l)?fmtDT(leadDate(l)):"Existing contact (before tracking began)")}
+      ${f("First email sent",l.firstOutAt?`${fmtDT(l.firstOutAt)}${w!=null?` (${hours(w)} later)`:""}`:'<span class="late">Not yet</span>')}
+      ${f("Last email sent",l.lastOutAt?`${fmtDT(l.lastOutAt)}${l.lastOutVia?` · ${esc(l.lastOutVia)}`:""}`:"—")}
+      ${f("Client replied",l.replies?`Yes, ${plural(+l.replies,"time")} · last ${fmtDT(l.lastReplyAt)}`:"Not yet")}
+      ${f("Follow-ups sent",`${+l.followups||0}${l.autoCount?` + ${l.autoCount} automated`:""}`)}
+      ${f("Handled by",esc(nameOf(l.owner)||"—"))}</div>
+    <div><span class="lbl">Next step</span> ${stepPill(x)}${x.kind==="followup"?` <span class="hint">day ${x.day} of the schedule</span>`:""}</div>
+    <fieldset><legend>Summary</legend><p id="lead-sum" style="margin:0;line-height:1.5">${l.summary?esc(l.summary):'<span class="hint">Loading…</span>'}</p>${l.summary?`<small class="hint">Written by AI from the messages${l.summaryAt?`, ${shortD(l.summaryAt)}`:""}.</small>`:""}</fieldset>
+    ${l.details?`<fieldset><legend>From the lead form</legend><div style="white-space:pre-wrap;font-size:13px">${esc(l.details)}</div></fieldset>`:""}
+    <fieldset><legend>Conversation</legend><div class="tl" id="lead-tl"><div class="hint">Loading…</div></div></fieldset>
+    ${FULL?`<fieldset><legend>Lead status</legend><div style="display:flex;gap:8px;flex-wrap:wrap">
+        ${st==="active"?`<button class="ap-btn ap-small" data-st="won">Won 🎉</button><button class="ap-btn ap-small" data-st="lost">Lost</button><button class="ap-btn ap-small" data-st="stopped">Stop follow-ups</button>`
+          :`<span class="pill">${esc(STATE_LABEL[st]||st)}</span><button class="ap-btn ap-small" data-st="active">Reopen</button>`}</div>
+        <p class="hint" style="margin:6px 0 0">Won, lost or stopped leads leave the to-do list.</p></fieldset>
+      <fieldset><legend>Not a client or lead?</legend><p class="hint" style="margin:0 0 8px">Suppliers, team members and others: remove them from the sales numbers. Undo any time in Settings → Not leads.</p>
       <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="ap-btn ap-small" id="nl-one">Not a lead: just ${esc(l._id)}</button>
       ${dom&&!FREE_MAIL.test(dom)?`<button class="ap-btn ap-small" id="nl-dom">Not a lead: everyone @${esc(dom)}</button>`:""}</div></fieldset>`:""}`,'<button class="ap-btn" id="ld-close">Close</button>');
   $("#ld-close").onclick=close;
   const mark=async v=>{
     try{await db.doc("settings/performance").set({notLeads:[...new Set([...(SET.notLeads||[]),v])]},{merge:true});close();APP.toast(`Removed ${v} from sales tracking`)}
-    catch(x){APP.toast(err(x))}
+    catch(e){APP.toast(err(e))}
   };
   if($("#nl-one"))$("#nl-one").onclick=()=>mark(l._id);
   if($("#nl-dom"))$("#nl-dom").onclick=()=>mark(dom);
+  $("#drawer-root").querySelectorAll("[data-st]").forEach(b=>b.onclick=async()=>{
+    try{await db.doc("settings/performance").set({leadStatus:{...(SET.leadStatus||{}),[l._id]:{s:b.dataset.st,at:new Date().toISOString(),by:me}}},{merge:true});
+      close();APP.toast(b.dataset.st==="active"?"Lead reopened":`Marked as ${STATE_LABEL[b.dataset.st]}`)}catch(e){APP.toast(err(e))}
+  });
   try{
     let q=db.collection("salesEvents").where("leadKey","==",l._id);if(!FULL)q=q.where("owner","==",me);
     const snap=await q.get();const ev=snap.docs.map(d=>d.data()).sort((a,b)=>String(a.at).localeCompare(String(b.at)));
-    const label=x=>`${x.dir==="in"?"⬅ Client":x.auto?"⚙ Automation":"➡ "+esc(first(SET.salesMailbox)||"Jessica")} · ${x.kind==="sms"?"SMS":x.kind==="form"?"Form":"Email"} via ${x.channel==="ghl"?"GoHighLevel":"Gmail"}`;
-    $("#lead-tl").innerHTML=ev.map(x=>`<div><span class="t">${fmtDT(x.at)}</span><span><b>${label(x)}</b>${x.subject?` · ${esc(x.subject)}`:""}</span></div>`).join("")||'<div class="hint">No messages recorded.</div>';
-  }catch(e){const t=$("#lead-tl");if(t)t.innerHTML='<div class="hint">Couldn\'t load the timeline.</div>'}
+    const label=e=>e.dir==="in"?(e.kind==="form"?`📥 Lead registered · ${esc(e.via||"form")}`:`⬅ Client · ${e.kind==="sms"?"SMS":"Email"}`)
+      :`${e.auto?"⚙ Automation":"➡ "+esc(first(e.owner)||"Us")} · ${e.kind==="sms"?"SMS":"Email"}`;
+    const via=e=>e.channel==="ghl"?"GoHighLevel":"Gmail";
+    if($("#lead-tl"))$("#lead-tl").innerHTML=ev.map(e=>`<div><span class="t">${fmtDT(e.at)}</span><span><b>${label(e)}</b> <small class="hint">via ${via(e)}</small>${e.subject&&e.kind!=="form"?`<br>${esc(e.subject)}`:""}${e.snippet?`<br><small class="hint">“${esc(e.snippet)}”</small>`:""}</span></div>`).join("")||'<div class="hint">No messages recorded.</div>';
+    if(!l.summary&&$("#lead-sum"))$("#lead-sum").textContent=autoSummary(l,ev);
+  }catch(e){const t=$("#lead-tl");if(t)t.innerHTML='<div class="hint">Couldn\'t load the conversation.</div>';if(!l.summary&&$("#lead-sum"))$("#lead-sum").textContent=autoSummary(l,[])}
 }
 
 // ----- settings (full) -----
@@ -517,11 +591,28 @@ function renderSettings(){
       ${ppl.map(m=>`<div class="prow"><span class="who" style="min-width:0">${av(m.email)}<span style="min-width:0"><b>${esc(m.name||m.email)}</b><small class="hint" style="display:block">${esc(m.email)}</small></span></span>
         <select data-person-dept="${esc(m.email)}" aria-label="Department for ${esc(m.name||m.email)}">${deptOpts(draft.people[m.email]||"")}</select></div>`).join("")}
       ${APP.isAdmin?`<p style="margin:12px 0 0"><a class="ap-btn ap-small" href="../team/">+ Add a new team member</a> <span class="hint">Add them on Team &amp; Access, then choose their department here (or right there in the form).</span></p>`:""}</div>
-    <div class="card"><h2>Sales tracking</h2><p class="hint" style="margin:0 0 8px">Gmail and GoHighLevel activity is credited to the person with this email.</p>
-      <label class="ap-field"><span>Sales mailbox</span><input id="s-mailbox" type="email" value="${esc(draft.salesMailbox)}"></label>
-      <label class="ap-field" style="margin-top:10px"><span>First-response target in hours (optional)</span><input id="s-resp" type="number" min="0" step="0.5" value="${esc(draft.responseTargetHours)}" placeholder="e.g. 1"></label>
-      <label class="ap-field" style="margin-top:10px"><span>Not leads: suppliers, team members, others (one per line)</span><textarea id="s-notleads" rows="5" placeholder="supplier.com&#10;rep@vendor.ca">${esc((draft.notLeads||[]).join("\n"))}</textarea></label>
-      <p class="hint" style="margin:4px 0 0">An email removes one person; a domain (like <code>supplier.com</code>) removes everyone there. Anyone @${esc(String(draft.salesMailbox).split("@")[1]||"aurorapromotions.ca")} is always skipped. Quicker: click a lead on the Sales tab → "Not a lead".</p></div>
+    <div class="card" style="grid-column:1/-1"><h2>Sales tracking</h2>
+      <div class="settings" style="margin:0;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr))">
+      <div><span class="lbl">Sales mailboxes</span><p class="hint" style="margin:2px 0 8px">Every Gmail address that receives leads. Its activity is credited to the person you choose. Each mailbox needs a one-time setup while signed in as that mailbox: <a href="../sales-sync/">Sales Sync setup</a>.</p>
+        ${draft.salesMailboxes.map((b,i)=>{const y=Object.values(SET.syncs||{}).find(z=>z&&z.mailbox===b.email)||(i===0&&SET.sync&&SET.sync.at?SET.sync:null);
+          return `<div class="trow" style="grid-template-columns:minmax(0,1.5fr) minmax(0,1fr) auto">
+          <label class="ap-field"><span>Gmail address · ${y?'<b class="good">connected ✓</b>':'<b class="late">not connected</b>'}</span><input type="email" data-mb-email="${i}" value="${esc(b.email)}" placeholder="name@aurorapromotions.ca"></label>
+          <label class="ap-field"><span>Credited to</span><select data-mb-person="${i}"><option value="">The mailbox itself</option>${ppl.map(m=>`<option value="${esc(m.email)}"${m.email===b.person?" selected":""}>${esc(m.name||m.email)}</option>`).join("")}</select></label>
+          <button class="ap-btn ap-small" type="button" data-mbdel="${i}" aria-label="Remove mailbox">✕</button></div>`}).join("")||'<p class="hint">No mailboxes yet.</p>'}
+        <button class="ap-btn ap-small" type="button" id="s-mbadd" style="margin-top:8px">+ Add mailbox</button>
+        <label class="ap-field" style="margin-top:14px"><span>First-response target in hours (optional)</span><input id="s-resp" type="number" min="0" step="0.5" value="${esc(draft.responseTargetHours)}" placeholder="e.g. 1"></label></div>
+      <div><label class="ap-field"><span>Lead emails: subject contains (one per line)</span><textarea id="s-subjects" rows="3" placeholder="New lead from">${esc(draft.leadSubjects.join("\n"))}</textarea></label>
+        <p class="hint" style="margin:4px 0 8px">An email whose subject contains one of these (e.g. "New lead from Meta!") is a new lead: the name, email and phone are read from the email, and the words after it ("Meta") become the source. New GoHighLevel contacts are leads too.</p>
+        <span class="lbl">Who counts as a lead</span>
+        <label style="display:flex;gap:8px;align-items:flex-start;margin:6px 0"><input type="radio" name="s-mode" value="subjects"${draft.leadMode!=="all"?" checked":""}><span>Only lead emails and GoHighLevel contacts <span class="hint">(recommended: suppliers and other mail are ignored)</span></span></label>
+        <label style="display:flex;gap:8px;align-items:flex-start;margin:6px 0"><input type="radio" name="s-mode" value="all"${draft.leadMode==="all"?" checked":""}><span>Also anyone new who emails the mailbox</span></label>
+        <p class="hint" style="margin:4px 0 0">Changing these rebuilds the sales data from the last 30 days on the next sync.</p></div>
+      <div><span class="lbl">Follow-up schedule</span><p class="hint" style="margin:2px 0 8px">Days on which a follow-up is due. Day 1 is the day the lead registered; a reply from the client restarts the schedule.</p>
+        <label class="ap-field"><span>Days</span><input id="s-days" value="${esc(draft.followupDays.join(", "))}"></label>
+        <label class="ap-field" style="margin-top:8px"><span>After the last day, every … days</span><input id="s-then" type="number" min="1" value="${esc(draft.followupThen)}"></label></div>
+      <div><label class="ap-field"><span>Not leads: suppliers, team members, others (one per line)</span><textarea id="s-notleads" rows="5" placeholder="supplier.com&#10;rep@vendor.ca">${esc((draft.notLeads||[]).join("\n"))}</textarea></label>
+        <p class="hint" style="margin:4px 0 0">An email removes one person; a domain (like <code>supplier.com</code>) removes everyone there. Anyone at a mailbox's own domain (e.g. @aurorapromotions.ca) is always skipped. Quicker: click a lead on the Sales tab → "Not a lead".</p></div>
+      </div></div>
     <div class="card" style="grid-column:1/-1"><h2>Departments, activity types and targets</h2><p class="hint" style="margin:0">Types and platforms are what people pick from when they log. Targets are optional and can be added any time.</p>
       ${draft.departments.map((d,i)=>`<div class="dept" data-dept="${i}">
         <div class="row"><label class="ap-field" style="flex:1;min-width:160px"><span>Department name</span><input data-dname="${i}" value="${esc(d.name)}"></label>
@@ -543,8 +634,12 @@ function renderSettings(){
 // read the form back into the draft (department ids never change once made, so data keeps its link)
 function readSettings(){
   const el=$("#v-settings");if(!draft||!el.querySelector("#s-save"))return;
-  draft.salesMailbox=($("#s-mailbox").value||"").trim().toLowerCase();
+  draft.salesMailboxes=draft.salesMailboxes.map((b,i)=>{const e=(el.querySelector(`[data-mb-email="${i}"]`).value||"").trim().toLowerCase();return {email:e,person:el.querySelector(`[data-mb-person="${i}"]`).value||e}});
   draft.responseTargetHours=$("#s-resp").value;
+  draft.leadSubjects=[...new Set(($("#s-subjects").value||"").split("\n").map(x=>x.trim()).filter(Boolean))];
+  draft.leadMode=(el.querySelector('[name="s-mode"]:checked')||{}).value==="all"?"all":"subjects";
+  draft.followupDays=[...new Set(($("#s-days").value||"").split(/[^0-9]+/).map(Number).filter(n=>n>0))].sort((a,b)=>a-b);
+  draft.followupThen=Math.max(1,Math.round(+$("#s-then").value||30));
   draft.notLeads=[...new Set(($("#s-notleads").value||"").split(/[\n,;]+/).map(x=>x.trim().toLowerCase().replace(/^@/,"")).filter(Boolean))];
   el.querySelectorAll("[data-person-dept]").forEach(s=>{if(s.value)draft.people[s.dataset.personDept]=s.value;else delete draft.people[s.dataset.personDept]});
   draft.departments.forEach((d,i)=>{
@@ -559,7 +654,9 @@ function settingsClick(e){
   if(b.id==="s-save"){saveSettings();return}
   if(b.id==="s-undo"){draft=null;document.activeElement.blur();renderSettings();return}
   readSettings();
-  if(b.id==="s-dadd"){let id="dept-"+Date.now().toString(36);draft.departments.push({id,name:"New department",types:["Task","Other"],platforms:[]})}
+  if(b.id==="s-mbadd"){draft.salesMailboxes.push({email:"",person:""})}
+  else if(b.dataset.mbdel!==undefined){draft.salesMailboxes.splice(+b.dataset.mbdel,1)}
+  else if(b.id==="s-dadd"){let id="dept-"+Date.now().toString(36);draft.departments.push({id,name:"New department",types:["Task","Other"],platforms:[]})}
   else if(b.dataset.ddel!==undefined){const d=draft.departments[+b.dataset.ddel];
     if(Object.values(draft.people).includes(d.id)&&!b.dataset.armed){b.dataset.armed=1;b.textContent="People are in it. Click again to remove";return}
     draft.departments.splice(+b.dataset.ddel,1);Object.keys(draft.people).forEach(e=>{if(draft.people[e]===d.id)delete draft.people[e]});delete draft.targets[d.id]}
@@ -571,11 +668,17 @@ function settingsClick(e){
 async function saveSettings(){
   readSettings();
   if(!draft.departments.length){$("#s-msg").textContent="Keep at least one department.";return}
-  if(draft.salesMailbox&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(draft.salesMailbox)){$("#s-msg").textContent="The sales mailbox doesn't look like an email address.";return}
+  draft.salesMailboxes=draft.salesMailboxes.filter(b=>b.email);
+  const badBox=draft.salesMailboxes.find(b=>!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(b.email));
+  if(badBox){$("#s-msg").textContent=`“${badBox.email}” doesn't look like an email address.`;return}
+  if(!draft.leadSubjects.length){$("#s-msg").textContent="Add at least one lead email subject (e.g. New lead from).";return}
+  if(!draft.followupDays.length){$("#s-msg").textContent="Add at least one follow-up day.";return}
   const ids=new Set(draft.departments.map(d=>d.id));Object.keys(draft.targets).forEach(k=>{if(!ids.has(k))delete draft.targets[k]});
-  try{await db.doc("settings/performance").set({departments:draft.departments,people:draft.people,targets:draft.targets,salesMailbox:draft.salesMailbox,
-      responseTargetHours:draft.responseTargetHours===""?"":Math.max(0,+draft.responseTargetHours||0),notLeads:draft.notLeads||[],updatedAt:new Date().toISOString(),updatedBy:me,
-      ...(SET.sync?{sync:SET.sync}:{})});
+  // keep everything else in the document (sync status, lead statuses…): set() replaces the whole document
+  try{await db.doc("settings/performance").set({...RAW_SET,departments:draft.departments,people:draft.people,targets:draft.targets,
+      salesMailboxes:draft.salesMailboxes,salesMailbox:(draft.salesMailboxes[0]||{}).email||"",leadSubjects:draft.leadSubjects,leadMode:draft.leadMode,
+      followupDays:draft.followupDays,followupThen:draft.followupThen,
+      responseTargetHours:draft.responseTargetHours===""?"":Math.max(0,+draft.responseTargetHours||0),notLeads:draft.notLeads||[],updatedAt:new Date().toISOString(),updatedBy:me});
     draft=null;document.activeElement.blur();APP.toast("Settings saved")}
   catch(x){$("#s-msg").textContent=err(x)}
 }
@@ -600,6 +703,7 @@ document.querySelector("main").addEventListener("click",e=>{
   if(e.target.closest("a[href]"))return;
   const en=e.target.closest("[data-entry]");if(en){openEntry(en.dataset.entry);return}
   const p=e.target.closest("[data-person]");if(p){openPerson(p.dataset.person);return}
+  const lv=e.target.closest("[data-leads]");if(lv){ui.leads=lv.dataset.leads;saveUi();render();return}
   const l=e.target.closest("[data-lead]");if(l)openLead(l.dataset.lead);
 });
 document.addEventListener("focusout",()=>setTimeout(()=>{if(pending&&!(document.activeElement&&document.activeElement.closest("#page")&&/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName))){pending=false;render()}},80));
@@ -618,7 +722,14 @@ db.collection("members").onSnapshot(snap=>{
 },()=>{});
 db.doc("settings/performance").onSnapshot(s=>{
   const d=s.exists?s.data():{};
-  SET={salesMailbox:d.salesMailbox||DEF.salesMailbox,responseTargetHours:d.responseTargetHours??"",
+  RAW_SET=d;
+  const legacy=String(d.salesMailbox||DEF.salesMailbox).toLowerCase();
+  const boxes=Array.isArray(d.salesMailboxes)?d.salesMailboxes.filter(b=>b&&b.email).map(b=>({email:String(b.email).toLowerCase(),person:String(b.person||b.email).toLowerCase()})):[{email:legacy,person:legacy}];
+  const days=Array.isArray(d.followupDays)?d.followupDays.map(Number).filter(n=>n>0):[];
+  SET={salesMailboxes:boxes,salesMailbox:(boxes[0]||{}).email||"",responseTargetHours:d.responseTargetHours??"",
+    leadSubjects:Array.isArray(d.leadSubjects)&&d.leadSubjects.length?d.leadSubjects.map(String):DEF.leadSubjects.slice(),leadMode:d.leadMode==="all"?"all":"subjects",
+    followupDays:days.length?days:DEF.followupDays.slice(),followupThen:Math.max(1,+d.followupThen||DEF.followupThen),
+    leadStatus:d.leadStatus&&typeof d.leadStatus==="object"?d.leadStatus:{},syncs:d.syncs&&typeof d.syncs==="object"?d.syncs:{},
     departments:(Array.isArray(d.departments)&&d.departments.length?d.departments:DEF.departments).map(normDept),
     people:d.people&&typeof d.people==="object"?d.people:{},targets:d.targets&&typeof d.targets==="object"?d.targets:{},
     sync:d.sync&&typeof d.sync==="object"?d.sync:null,

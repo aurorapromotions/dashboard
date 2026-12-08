@@ -31,12 +31,16 @@ a{color:var(--accent)}
 </style></head>
 <body><div class="wrap">
 <div class="hd"><img src="../assets/logo.png" alt="Aurora Promotions"><h1>Sales Sync setup</h1></div>
-<p class="lead">Connects <b>jessica@aurorapromotions.ca</b> (Gmail) and <b>GoHighLevel</b> to <b>Team Performance → Sales</b>. Takes about 5 minutes, once. It only <b>reads</b>: it never sends, changes or deletes any email, message or contact.</p>
+<p class="lead">Connects a sales mailbox (Gmail) and, optionally, <b>GoHighLevel</b> to <b>Team Performance → Sales</b>. Do this once for <b>each</b> sales mailbox, signed in as that mailbox (Google only lets a script read its own mailbox). About 5 minutes. It only <b>reads</b>: it never sends, changes or deletes any email, message or contact.</p>
 
-<div class="note warn"><b>Before you start:</b> the IAM permission step (jessica@ given the role "Cloud Datastore User" on the dashboard's Google Cloud project) must be done first. Use a computer, not a phone.</div>
+<div class="step"><h2><i>0</i>Before you start (the dashboard owner, about 1 minute)</h2><ol>
+<li>Add the mailbox in <b>Dashboard → Team Performance → Settings → Sales mailboxes</b> and choose who it's credited to. Save.</li>
+<li>Give the mailbox permission to save to the dashboard: open <a href="https://console.cloud.google.com/iam-admin/iam?project=sales-navigator-1b716" target="_blank" rel="noopener">Google Cloud → IAM</a> (signed in as the owner) → <b>Grant access</b> → New principals: the mailbox's email → Role: <b>Cloud Datastore User</b> → <b>Save</b>. (Already done for jessica@.)</li>
+<li>Use a computer, not a phone.</li>
+</ol></div>
 
-<div class="step"><h2><i>1</i>Open a new script as Jessica</h2><ol>
-<li>In Chrome, make sure you're signed in to Google as <b>jessica@aurorapromotions.ca</b> (top-right picture).</li>
+<div class="step"><h2><i>1</i>Open a new script as the mailbox</h2><ol>
+<li>In Chrome, make sure you're signed in to Google as <b>the sales mailbox</b>, e.g. jessica@aurorapromotions.ca (top-right picture).</li>
 <li>Open <a href="https://script.google.com/create" target="_blank" rel="noopener">script.google.com/create</a>. A code editor opens.</li>
 <li>Click <b>Untitled project</b> at the top and rename it <b>Aurora Sales Sync</b>.</li>
 </ol></div>
@@ -54,7 +58,7 @@ a{color:var(--accent)}
 </ol><div class="copy"><button class="btn" data-copy="Code.gs">Copy helper code</button><span class="ok" id="ok-Code.gs"></span></div>
 <ol start="3"><li>Press <b>Ctrl+S</b> (⌘+S) to save.</li></ol></div>
 
-<div class="step"><h2><i>4</i>Add the GoHighLevel key (you can do this later)</h2>
+<div class="step"><h2><i>4</i>Add the GoHighLevel key (on ONE mailbox only, e.g. Jessica's; can be done later)</h2>
 <p style="margin:0 0 6px;color:var(--ink-2)">First, in GoHighLevel:</p><ol>
 <li>Go to <b>Settings → Private Integrations → Create new integration</b>. Name it <b>Aurora Sales Sync</b>.</li>
 <li>Tick these scopes: <b>View Contacts</b>, <b>View Conversations</b>, <b>View Conversation Messages</b>. Create it and <b>copy the key</b> it shows (it starts with <code>pit-</code>).</li>
@@ -65,16 +69,22 @@ a{color:var(--accent)}
 <li>Property <code>GHL_KEY</code>, value: paste the key. Click <b>Add script property</b> again: property <code>GHL_LOCATION_ID</code>, value: the Location ID.</li>
 <li>Click <b>Save script properties</b>.</li>
 </ol>
-<div class="note"><b>Only paste the key there.</b> Never email it or paste it into a chat or the dashboard. Suppliers and other people who aren't leads are marked in the dashboard, not here: click them on Team Performance → Sales → <b>Not a lead</b>.</div></div>
+<div class="note"><b>Only paste the key there.</b> Never email it or paste it into a chat or the dashboard. Suppliers and other people who aren't leads are marked in the dashboard, not here: click them on Team Performance → Sales → <b>Not a lead</b>.</div>
+<p style="margin:14px 0 6px;color:var(--ink-2)"><b>Optional: AI summaries.</b> Each lead always shows a simple summary. For a smarter 2–3 sentence summary of the conversation written by Claude:</p><ol>
+<li>Sign in at <a href="https://platform.claude.com" target="_blank" rel="noopener">platform.claude.com</a> (a Claude Console account, separate from claude.ai; add a payment method), go to <b>API keys → Create key</b> and copy it.</li>
+<li>In the script's Script Properties add <code>ANTHROPIC_KEY</code> with the key as the value, and save. Then run <b>setup</b> again.</li>
+</ol>
+<div class="note">This sends each lead's messages (the new text of each email/SMS, not attachments) to Anthropic to write the summary. It costs well under a cent per summary; a summary is rewritten only when a lead has new messages.</div></div>
 
 <div class="step"><h2><i>5</i>Run it once</h2><ol>
 <li>Click the <b>&lt; &gt; (Editor)</b> icon. In the toolbar, the function box should say <b>setup</b> (pick it if not).</li>
-<li>Click <b>▶ Run</b>. Google asks for permission: <b>Review permissions</b> → choose <b>jessica@aurorapromotions.ca</b>.</li>
+<li>Click <b>▶ Run</b>. Google asks for permission: <b>Review permissions</b> → choose the mailbox's account.</li>
 <li>If you see "Google hasn't verified this app": click <b>Advanced</b> → <b>Go to Aurora Sales Sync (unsafe)</b>. (It's your own script, so this is expected.)</li>
 <li>Click <b>Allow</b>.</li>
 <li>Wait for the <b>Execution log</b> at the bottom to say <b>All set ✓</b> (the first run reads the last 30 days and can take a few minutes).</li>
 </ol>
-<p style="margin:10px 0 0;color:var(--ink-2)">Done. It now checks every 15 minutes by itself, even when Jessica's computer is off. Open <b>Dashboard → Team Performance → Sales</b> to see it.</p></div>
+<p style="margin:10px 0 0;color:var(--ink-2)">Done. It now checks every 15 minutes by itself, even when the computer is off. Open <b>Dashboard → Team Performance → Sales</b>: the mailbox shows "checked … ago".</p>
+<div class="note"><b>Updating an existing mailbox</b> (when we release a new version): open the script as that mailbox, click <b>Code.gs</b>, Ctrl+A, paste the new copy from the button above, Ctrl+S, then choose <b>setup</b> → <b>Run</b>.</div></div>
 
 <div class="step"><h2><i>?</i>If something goes wrong</h2>
 <table>

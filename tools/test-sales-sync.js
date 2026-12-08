@@ -1,31 +1,31 @@
-// Offline test for docs/sales-sync/Code.gs: fake Gmail, GoHighLevel and Firestore REST.
+// Offline test for docs/sales-sync/Code.gs: fake Gmail, GoHighLevel, Claude API and Firestore REST.
 // Run: node tools/test-sales-sync.js
 const fs = require('fs'), path = require('path'), vm = require('vm'), assert = require('assert');
 const src = fs.readFileSync(path.join(__dirname, '../docs/sales-sync/Code.gs'), 'utf8');
 const NOW = Date.parse('2026-12-07T15:00:00Z'), H = 36e5, D = 24 * H;
 const iso = t => new Date(t).toISOString();
+const J = 'jessica@aurorapromotions.ca';
 
 function world() {
-  const db = {}, props = {}, triggers = [];
-  // ---- Gmail ----
+  const db = {}, props = {}, triggers = [], aiCalls = [];
+  const S = v => ({ stringValue: v });
+  db['settings/performance'] = { salesMailboxes: { arrayValue: { values: [{ mapValue: { fields: { email: S(J), person: S(J) } } }] } } };
   let mid = 0;
-  const msg = (t, from, to, subject, extra = {}) => ({ id: 'm' + (++mid), t, from, to, subject, cc: '', replyTo: extra.replyTo || '', body: extra.body || '', headers: extra.headers || {} });
+  const msg = (t, from, to, subject, body = '', extra = {}) => ({ id: 'm' + (++mid), t, from, to, subject, cc: '', replyTo: extra.replyTo || '', body, headers: extra.headers || {} });
   const threads = [
-    // new lead writes, Jessica answers 2h later, client replies, then waits
-    [msg(NOW - 3 * D, 'Ann Buyer <ann@acme.com>', 'jessica@aurorapromotions.ca', 'Pens for event'),
-     msg(NOW - 3 * D + 2 * H, 'Jessica <jessica@aurorapromotions.ca>', 'ann@acme.com', 'Re: Pens for event'),
-     msg(NOW - 2 * D, 'Ann Buyer <ann@acme.com>', 'jessica@aurorapromotions.ca', 'Re: Pens for event')],
-    // website form notification
-    [msg(NOW - 1 * D, 'WordPress <wordpress@aurorapromotions.ca>', 'jessica@aurorapromotions.ca', 'New quote request', { replyTo: 'Bob Client <bob@client.ca>', body: 'Name: Bob Client\nPhone: 416 555 1234\nCompany: Client Co\nEmail: bob@client.ca' })],
-    // newsletter: ignored
-    [msg(NOW - 1 * D, 'Deals <deals@store.com>', 'jessica@aurorapromotions.ca', 'Sale!', { headers: { 'List-Unsubscribe': '<x>' } })],
-    // colleague: ignored
-    [msg(NOW - 1 * D, 'Ihsan <ihsan@aurorapromotions.ca>', 'jessica@aurorapromotions.ca', 'hi')],
-    // old client who wrote before tracking started, writes again
-    [msg(NOW - 40 * D, 'Old <old@client.com>', 'jessica@aurorapromotions.ca', 'old'),
-     msg(NOW - 5 * H, 'Old <old@client.com>', 'jessica@aurorapromotions.ca', 'Re: old')],
+    // lead email, "Label: value" format; Jessica follows up twice, client replies
+    [msg(NOW - 3 * D, 'Leads <noreply@leadsystem.com>', J, 'New lead from Meta!', 'You have a new lead.\n\nName: Ann Buyer\nEmail: ann@acme.com\nPhone: 416-555-1111\nCompany: Acme Inc\nMessage: 500 pens for a March event\n', { headers: { 'List-Unsubscribe': 'x' } })],
+    [msg(NOW - 3 * D + 2 * H, 'Jessica <' + J + '>', 'ann@acme.com', 'Your pens quote', 'Hi Ann, here are some options.\n\nOn Mon, Ann wrote:\n> old'),
+     msg(NOW - 2 * D, 'Jessica <' + J + '>', 'ann@acme.com', 'Re: Your pens quote', 'Just checking in!'),
+     msg(NOW - 1 * D, 'Ann Buyer <ann@acme.com>', J, 'Re: Your pens quote', 'Yes, blue please. Can you do 600?\n\nOn Tue, Jessica wrote:\n> Just checking in!')],
+    // lead email, label on one line and value on the next; nobody has answered yet
+    [msg(NOW - 1 * D, 'Website <noreply@aurorapromotions.ca>', J, 'New lead from Paid Search!', 'First Name\nBob\nLast Name\nClient\nEmail\nbob@client.ca\nPhone Number\n(905) 555-2222\nWhat are you looking for?\nT-shirts\n')],
+    // a forwarded lead email is not a new lead; suppliers and newsletters are not leads
+    [msg(NOW - 20 * H, 'Ihsan <ihsan@aurorapromotions.ca>', J, 'Fwd: New lead from Meta!', 'Name: Ann Buyer\nEmail: ann@acme.com')],
+    [msg(NOW - 2 * D, 'Supplier <rep@vendor.com>', J, 'Your order shipped', 'Tracking 123'),
+     msg(NOW - 2 * D + H, 'Jessica <' + J + '>', 'rep@vendor.com', 'Re: Your order shipped', 'Thanks')],
+    [msg(NOW - D, 'Deals <deals@store.com>', J, 'Sale!', '', { headers: { 'List-Unsubscribe': '<x>' } })],
   ];
-  const all = threads.flat();
   const mkMsg = m => ({ getId: () => m.id, getDate: () => new Date(m.t), getFrom: () => m.from, getTo: () => m.to, getCc: () => m.cc, getReplyTo: () => m.replyTo,
     getSubject: () => m.subject, getPlainBody: () => m.body, isDraft: () => false, getHeader: h => m.headers[h] || '' });
   const GmailApp = {
@@ -37,23 +37,29 @@ function world() {
       return hit.slice(start, start + max).map(th => ({ getMessages: () => th.map(mkMsg) }));
     }
   };
-  // ---- GoHighLevel ----
   const ghl = {
     contacts: [{ id: 'c1', contactName: 'Cara Form', email: 'cara@shop.com', phone: '+14165550000', source: 'Website quote form', dateAdded: iso(NOW - 20 * H) }],
     convs: [{ id: 'v1', contactId: 'c1', fullName: 'Cara Form', email: 'cara@shop.com', lastMessageDate: NOW - 10 * H },
-            { id: 'v2', contactId: 'c2', fullName: 'Dan Sms', lastMessageDate: NOW - 9 * H }],
+            { id: 'v2', contactId: 'c2', fullName: 'Bob Client', lastMessageDate: NOW - 9 * H },
+            { id: 'v3', contactId: 'c3', fullName: 'Dan Random', lastMessageDate: NOW - 8 * H }],
     msgs: { v1: [{ id: 'g1', direction: 'outbound', messageType: 'TYPE_EMAIL', dateAdded: iso(NOW - 19 * H), source: 'workflow', meta: { email: { subject: 'Thanks!' } } },
                  { id: 'g2', direction: 'outbound', messageType: 'TYPE_SMS', dateAdded: iso(NOW - 12 * H), source: 'app', userId: 'u1', body: 'Hi Cara' },
                  { id: 'g3', direction: 'inbound', messageType: 'TYPE_SMS', dateAdded: iso(NOW - 10 * H), body: 'yes please' },
                  { id: 'g4', direction: 'outbound', messageType: 'TYPE_CALL', dateAdded: iso(NOW - 10 * H) }],
-            v2: [{ id: 'g5', direction: 'inbound', messageType: 'TYPE_SMS', dateAdded: iso(NOW - 9 * H), body: 'price?' }] },
-    people: { c2: { id: 'c2', firstName: 'Dan', lastName: 'Sms', phone: '(905) 555-7777', dateAdded: iso(NOW - 400 * D) } }
+            v2: [{ id: 'g5', direction: 'inbound', messageType: 'TYPE_SMS', dateAdded: iso(NOW - 9 * H), body: 'Hi, did you get my request?' }],
+            v3: [{ id: 'g6', direction: 'inbound', messageType: 'TYPE_SMS', dateAdded: iso(NOW - 8 * H), body: 'wrong number' }] },
+    people: { c2: { id: 'c2', firstName: 'Bob', lastName: 'Client', phone: '905-555-2222' }, c3: { id: 'c3', firstName: 'Dan', phone: '(647) 555-7777' } }
   };
   const res = (code, obj) => ({ getResponseCode: () => code, getContentText: () => JSON.stringify(obj) });
-  const fromFsName = n => n.split('/documents/')[1];
+  const nm = n => n.split('/documents/')[1];
+  const val = v => v && ('stringValue' in v ? v.stringValue : 'booleanValue' in v ? v.booleanValue : undefined);
   const UrlFetchApp = {
     fetch(url, o) {
       const body = o.payload ? JSON.parse(o.payload) : null;
+      if (url === 'https://api.anthropic.com/v1/messages') {
+        aiCalls.push({ headers: o.headers, body });
+        return res(200, { stop_reason: 'end_turn', content: [{ type: 'thinking', thinking: '' }, { type: 'text', text: 'AI summary ' + aiCalls.length }] });
+      }
       if (url.startsWith('https://services.leadconnectorhq.com')) {
         assert.strictEqual(o.headers.Authorization, 'Bearer test-key');
         const p = url.slice('https://services.leadconnectorhq.com'.length);
@@ -64,10 +70,27 @@ function world() {
         return res(404, {});
       }
       assert(o.headers.Authorization === 'Bearer tok');
-      if (url.endsWith(':commit')) { body.writes.forEach(w => { if (w.delete) { delete db[fromFsName(w.delete)]; return; } const k = fromFsName(w.update.name); const cur = db[k] || {}; if (w.updateMask) w.updateMask.fieldPaths.forEach(f => cur[f] = w.update.fields[f]); else Object.keys(cur).forEach(f => delete cur[f]), Object.assign(cur, w.update.fields); db[k] = cur; }); return res(200, {}); }
-      if (url.endsWith(':batchGet')) return res(200, body.documents.map(n => db[fromFsName(n)] ? { found: { name: n, fields: db[fromFsName(n)] } } : { missing: n }));
-      if (url.endsWith(':runQuery')) { const sq = body.structuredQuery, c = sq.from[0].collectionId, v = sq.where && sq.where.fieldFilter.value.stringValue;
-        return res(200, Object.keys(db).filter(k => k.startsWith(c + '/') && (!sq.where || db[k].leadKey.stringValue === v)).map(k => ({ document: { name: 'projects/p/databases/(default)/documents/' + k, fields: db[k] } }))); }
+      if (url.endsWith(':commit')) {
+        body.writes.forEach(w => {
+          if (w.delete) { delete db[nm(w.delete)]; return; }
+          const k = nm(w.update.name), cur = db[k] || {};
+          if (w.updateMask) w.updateMask.fieldPaths.forEach(f => {
+            const parts = f.split('.');
+            if (parts.length === 1) { cur[f] = w.update.fields[f]; return; }
+            const top = cur[parts[0]] || (cur[parts[0]] = { mapValue: { fields: {} } });
+            top.mapValue.fields[parts[1]] = w.update.fields[parts[0]].mapValue.fields[parts[1]];
+          });
+          else { Object.keys(cur).forEach(f => delete cur[f]); Object.assign(cur, w.update.fields); }
+          db[k] = cur;
+        });
+        return res(200, {});
+      }
+      if (url.endsWith(':batchGet')) return res(200, body.documents.map(n => db[nm(n)] ? { found: { name: n, fields: db[nm(n)] } } : { missing: n }));
+      if (url.endsWith(':runQuery')) {
+        const sq = body.structuredQuery, c = sq.from[0].collectionId, ff = sq.where && sq.where.fieldFilter;
+        return res(200, Object.keys(db).filter(k => k.startsWith(c + '/') && (!ff || val(db[k][ff.field.fieldPath]) === val(ff.value)))
+          .map(k => ({ document: { name: 'projects/p/databases/(default)/documents/' + k, fields: db[k] } })));
+      }
       return res(404, {});
     }
   };
@@ -80,60 +103,81 @@ function world() {
     Utilities: { sleep: () => {} },
     Date: class extends Date { constructor(...a) { a.length ? super(...a) : super(NOW); } static now() { return NOW; } }
   };
-  Object.assign(props, { GHL_KEY: 'test-key', GHL_LOCATION_ID: 'loc1' });
+  Object.assign(props, { GHL_KEY: 'test-key', GHL_LOCATION_ID: 'loc1', ANTHROPIC_KEY: 'sk-test' });
   vm.createContext(sandbox); vm.runInContext(src, sandbox);
-  const get = k => { const d = db[k]; if (!d) return null; return vm.runInContext('fromFs_', sandbox)({ mapValue: { fields: d } }); };
-  return { sandbox, db, get, props, triggers, all };
+  const fromFs = vm.runInContext('fromFs_', sandbox);
+  const get = k => db[k] ? fromFs({ mapValue: { fields: db[k] } }) : null;
+  const count = pre => Object.keys(db).filter(k => k.startsWith(pre)).length;
+  return { sandbox, db, get, props, triggers, aiCalls, count };
 }
 
 const w = world();
 w.sandbox.setup();
-const ev = Object.keys(w.db).filter(k => k.startsWith('salesEvents/'));
 const ann = w.get('salesLeads/ann@acme.com');
-assert(ann, 'ann lead');
-assert.strictEqual(ann.owner, 'jessica@aurorapromotions.ca');
-assert.strictEqual(ann.firstInAt, iso(NOW - 3 * D));
-assert.strictEqual(ann.firstResponseAt, iso(NOW - 3 * D + 2 * H));
-assert.strictEqual(ann.followups, 1); assert.strictEqual(ann.replies, 1); assert.strictEqual(ann.needsReply, true);
-assert.strictEqual(ann.source, 'Email'); assert.strictEqual(ann.name, 'Ann Buyer');
+assert(ann, 'ann lead from the Meta lead email');
+assert.strictEqual(ann.owner, J);
+assert.strictEqual(ann.source, 'Meta');
+assert.strictEqual(ann.name, 'Ann Buyer'); assert.strictEqual(ann.phone, '416-555-1111'); assert.strictEqual(ann.company, 'Acme Inc');
+assert(ann.details.includes('500 pens'), ann.details);
+assert.strictEqual(ann.registeredAt, iso(NOW - 3 * D));
+assert.strictEqual(ann.firstOutAt, iso(NOW - 3 * D + 2 * H));
+assert.strictEqual(ann.lastOutAt, iso(NOW - 2 * D));
+assert.strictEqual(ann.followups, 2); assert.deepStrictEqual(ann.outAt, [iso(NOW - 3 * D + 2 * H), iso(NOW - 2 * D)]);
+assert.strictEqual(ann.replies, 1); assert.strictEqual(ann.lastReplyAt, iso(NOW - D));
+assert.strictEqual(ann.needsReply, true);
+assert.strictEqual(w.get('salesEvents/gm_m4').snippet, 'Yes, blue please. Can you do 600?');
+assert.strictEqual(w.get('salesEvents/gm_m2').snippet, 'Hi Ann, here are some options.');
+assert.strictEqual(ann.summary, 'AI summary 1');
 const bob = w.get('salesLeads/bob@client.ca');
-assert(bob && bob.source === 'Website form' && bob.phone === '416 555 1234' && bob.company === 'Client Co' && bob.needsReply, 'form lead ' + JSON.stringify(bob));
-assert(!w.get('salesLeads/deals@store.com'), 'newsletter skipped');
-assert(!w.get('salesLeads/ihsan@aurorapromotions.ca'), 'colleague skipped');
-const old = w.get('salesLeads/old@client.com');
-assert(old && old.knownBefore && !old.firstInAt && old.needsReply, 'old client is not a new lead ' + JSON.stringify(old));
+assert(bob && bob.name === 'Bob Client' && bob.phone === '(905) 555-2222' && bob.source === 'Paid Search' && bob.details.includes('T-shirts'), 'bob ' + JSON.stringify(bob));
+// Bob's SMS in GoHighLevel (known there only by phone) lands on his lead
+assert.strictEqual(w.get('salesEvents/ghl_g5').leadKey, 'bob@client.ca');
+assert.strictEqual(bob.replies, 1); assert.strictEqual(bob.lastReplyAt, iso(NOW - 9 * H));
+assert.strictEqual(bob.needsReply, true);
+assert(!w.get('salesLeads/rep@vendor.com') && !w.get('salesEvents/gm_m7'), 'supplier is not a lead');
+assert(!w.get('salesLeads/deals@store.com'));
+assert(!w.get('salesLeads/+16475557777'), 'random SMS contact is not a lead');
 const cara = w.get('salesLeads/cara@shop.com');
-assert(cara && cara.source === 'GHL form' && cara.firstInAt === iso(NOW - 20 * H) && cara.firstResponseAt === iso(NOW - 12 * H) && cara.followups === 1 && cara.replies === 1 && cara.needsReply === true, 'cara ' + JSON.stringify(cara));
+assert(cara && cara.source === 'GHL form' && cara.firstOutAt === iso(NOW - 12 * H) && cara.followups === 1 && cara.autoCount === 1 && cara.replies === 1 && cara.needsReply, 'cara ' + JSON.stringify(cara));
 assert.strictEqual(w.get('salesEvents/ghl_g1').auto, true);
-assert.strictEqual(w.get('salesEvents/ghl_g2').auto, false);
 assert(!w.get('salesEvents/ghl_g4'), 'calls not counted');
-const dan = w.get('salesLeads/+19055557777');
-assert(dan && dan.name === 'Dan Sms' && dan.needsReply, 'dan ' + JSON.stringify(dan));
-assert.strictEqual(w.get('salesEvents/gm_m1').firstContact, true);
-assert.strictEqual(w.get('salesEvents/gm_m3').firstContact, false);
-const sync = w.get('settings/performance').sync;
-assert(sync.ok, JSON.stringify(sync));
+const ev = w.get('salesEvents/gm_m1'); assert.strictEqual(ev.mailbox, J); assert.strictEqual(ev.kind, 'form');
+const sync = w.get('settings/performance').syncs.jessica_aurorapromotions_ca;
+assert(sync && sync.ok, JSON.stringify(sync));
 assert.strictEqual(w.triggers.length, 1);
-// a second run (same data, overlapping window) must not double count
+// Claude API request: model, effort, fallbacks, no sampling parameters, key header
+const call = w.aiCalls[0];
+assert.strictEqual(call.body.model, 'claude-opus-5-5'); assert.strictEqual(call.body.fallbacks, 'default');
+assert(!('temperature' in call.body)); assert.strictEqual(call.headers['x-api-key'], 'sk-test'); assert.strictEqual(call.headers['anthropic-version'], '2026-10-21');
+assert(call.body.messages[0].content.includes('500 pens'));
+// a second, overlapping run must not double count
+const nEv = w.count('salesEvents/'), nLead = w.count('salesLeads/');
 w.props.gmailSince = String(NOW - 4 * D); w.props.ghlSince = String(NOW - 4 * D); w.props.ghlContactsSince = String(NOW - 4 * D);
-const n = ev.length;
 w.sandbox.syncNow();
-assert.strictEqual(Object.keys(w.db).filter(k => k.startsWith('salesEvents/')).length, n);
-assert.strictEqual(w.get('salesLeads/ann@acme.com').followups, 1);
-// resetSync + full rerun: same totals
-w.sandbox.resetSync(); w.sandbox.syncNow();
-assert.strictEqual(w.get('salesLeads/cara@shop.com').replies, 1);
-// marking a supplier "not a lead" in the dashboard removes them and keeps them out
-const evCount = () => Object.keys(w.db).filter(k => k.startsWith('salesEvents/')).length;
-const before = evCount();
-w.db['settings/performance'].notLeads = { arrayValue: { values: [{ stringValue: 'acme.com' }, { stringValue: '+19055557777' }] } };
+assert.strictEqual(w.count('salesEvents/'), nEv); assert.strictEqual(w.get('salesLeads/ann@acme.com').followups, 2);
+// "also any new sender": the lead rules change → this mailbox is rebuilt, and the supplier now shows up
+w.db['settings/performance'].leadMode = { stringValue: 'all' };
 w.sandbox.syncNow();
-assert(!w.get('salesLeads/ann@acme.com'), 'ann removed');
-assert(!w.get('salesLeads/+19055557777'), 'dan (phone) removed');
-assert(!w.get('salesEvents/gm_m1') && !w.get('salesEvents/ghl_g5'), 'their messages removed');
-assert.strictEqual(evCount(), before - 4);
-assert(w.get('salesLeads/bob@client.ca'), 'others kept');
+assert(w.get('salesLeads/rep@vendor.com'), 'any-sender mode includes the supplier');
+assert.strictEqual(w.get('salesLeads/ann@acme.com').followups, 2, 'rebuild does not double count');
+// back to lead emails only; then mark Ann's company as not a lead
+w.db['settings/performance'].leadMode = { stringValue: 'subjects' };
+w.sandbox.syncNow();
+assert(!w.get('salesLeads/rep@vendor.com'));
+assert.strictEqual(w.count('salesLeads/'), nLead);
+w.db['settings/performance'].notLeads = { arrayValue: { values: [{ stringValue: 'acme.com' }] } };
+w.sandbox.syncNow();
+assert(!w.get('salesLeads/ann@acme.com') && !w.get('salesEvents/gm_m1'), 'not-a-lead removes the lead and its messages');
 w.sandbox.resetSync(); w.sandbox.syncNow();
-assert(!w.get('salesLeads/ann@acme.com') && !w.get('salesLeads/+19055557777'), 'stay out after a full re-read');
-assert(w.get('settings/performance').sync.ok);
-console.log('sales-sync: all checks passed (' + n + ' events, ' + Object.keys(w.db).filter(k => k.startsWith('salesLeads/')).length + ' leads)');
+assert(!w.get('salesLeads/ann@acme.com'), 'stays out after a full rebuild');
+assert(w.get('salesLeads/bob@client.ca'));
+// pure helpers
+const { leadSource_, parseLead_ } = { leadSource_: vm.runInContext('leadSource_', w.sandbox), parseLead_: vm.runInContext('parseLead_', w.sandbox) };
+const ctx = { subjects: ['New lead from', 'Quote request'], ignore: [], domain: 'aurorapromotions.ca' };
+assert.strictEqual(leadSource_(ctx, 'New lead from Paid Search!'), 'Paid Search');
+assert.strictEqual(leadSource_(ctx, 'RE: New lead from Meta!'), null);
+assert.strictEqual(leadSource_(ctx, 'Quote request'), 'Quote request');
+assert.strictEqual(leadSource_(ctx, 'Hello'), null);
+const p = parseLead_(ctx, {}, '**Full Name:** Zed Q\n**E-mail Address:** ZED@Q.com\nMobile: +1 (416) 555-0101', '');
+assert.deepStrictEqual([p.name, p.email, p.phone], ['Zed Q', 'zed@q.com', '+1 (416) 555-0101']);
+console.log('sales-sync: all checks passed (' + nEv + ' messages, ' + nLead + ' leads, ' + w.aiCalls.length + ' AI summaries)');
