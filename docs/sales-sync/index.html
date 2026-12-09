@@ -35,7 +35,7 @@ a{color:var(--accent)}
 <div class="hd"><img src="../assets/logo.png" alt="Aurora Promotions"><h1>Sales Sync setup</h1></div>
 <p class="lead">Connects a sales mailbox (Gmail) and, optionally, <b>GoHighLevel</b> to <b>Team Performance → Sales</b>. Do this once for <b>each</b> sales mailbox, signed in as that mailbox (Google only lets a script read its own mailbox). About 5 minutes. It only <b>reads</b>: it never sends, changes or deletes any email, message or contact.</p>
 
-<div class="step latest"><h2><i>★</i>Latest update (10 Dec, newest leads first): helper only</h2>
+<div class="step latest"><h2><i>★</i>Latest update (10 Dec, nothing missed): helper only</h2>
 <p style="margin:0 0 8px;color:var(--ink-2)">The database rules haven't changed since the last update. If you already published them, skip A. Only <b>B</b> is needed.</p>
 <details><summary style="cursor:pointer;color:var(--ink-2)">A. Database rules (only if not published yet)</summary><p style="margin:8px 0 8px;color:var(--ink-2)"><b>A. Database rules</b> (the dashboard owner, on a computer, about 1 minute). Needed for the <b>Not a lead</b> button.</p><ol>
 <li>Click <b>Copy database rules</b> below.</li>
@@ -44,7 +44,7 @@ a{color:var(--accent)}
 <li>Click <b>Publish</b>.</li>
 </ol><div class="copy"><button class="btn" data-copy="firestore.rules">Copy database rules</button><button class="btn sec" data-show="firestore.rules">Show</button><span class="ok" id="ok-firestore.rules"></span></div>
 </details>
-<p style="margin:14px 0 8px;color:var(--ink-2)"><b>B. Helper code</b> (signed in as jessica@aurorapromotions.ca). While it is still catching up on older mail, it now reads the <b>last 2 days first</b>, so new leads appear within 15 minutes; the Sales leads status line shows how far the catch-up has got. Also reads Gmail's Social tab and more lead-email wordings:</p><ol>
+<p style="margin:14px 0 8px;color:var(--ink-2)"><b>B. Helper code</b> (signed in as jessica@aurorapromotions.ca). Lead emails go straight in; any other email that looks like a new enquiry (a first email from someone new asking for a quote, pricing or information, or a website form) goes to <b>Sales leads → To check</b> for a rep to confirm. Newest emails are read first; the first run rebuilds the last 30 days:</p><ol>
 <li>Click <b>Copy helper code</b> below.</li>
 <li>Open <a href="https://script.google.com" target="_blank" rel="noopener">script.google.com</a> → <b>Aurora Sales Sync</b> → click <b>Code.gs</b> on the left.</li>
 <li>Click inside the code, <b>Ctrl+A</b>, <b>Ctrl+V</b>, then <b>Ctrl+S</b> to save.</li>

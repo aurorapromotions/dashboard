@@ -33,6 +33,11 @@ function world() {
     [msg(NOW - 2 * D, 'Supplier <rep@vendor.com>', J, 'Your order shipped', 'Tracking 123'),
      msg(NOW - 2 * D + H, 'Jessica <' + J + '>', 'rep@vendor.com', 'Re: Your order shipped', 'Thanks')],
     [msg(NOW - D, 'Deals <deals@store.com>', J, 'Sale!', '', { headers: { 'List-Unsubscribe': '<x>' } })],
+    // a new person asking for a quote (no lead email): goes to "To check"
+    [msg(NOW - 30 * H, 'Dana Doe <dana@dd.com>', J, 'Quote for 300 mugs', 'Hi, we are looking for 300 branded mugs by January. Can you send pricing?')],
+    // later, a lead email arrives for someone already in "To check": confirmed automatically
+    [msg(NOW - 40 * H, 'Eli <eli@ee.com>', J, 'Pricing question', 'Do you have a price list for pens?')],
+    [msg(NOW - 20 * H, 'Leads <noreply@leadsystem.com>', J, 'New lead from Website', 'Name: Eli E\nEmail: eli@ee.com')],
     // other lead-email wordings; one whose details can't be read is still a lead
     [msg(NOW - 2 * D, 'Facebook <notification@facebookmail.com>', J, 'You have a new lead!', 'Someone filled in your form. Open Meta Business Suite to see it.')],
     [msg(NOW - 6 * H, 'Google Ads <ads-noreply@google.com>', J, 'New Lead – Google Ads', 'Full name: Gina Green\nEmail: gina@green.io\nPhone number: 647-555-0303')],
@@ -129,7 +134,7 @@ function world() {
   const fromFs = vm.runInContext('fromFs_', sandbox);
   const get = k => db[k] ? fromFs({ mapValue: { fields: db[k] } }) : null;
   const count = pre => Object.keys(db).filter(k => k.startsWith(pre)).length;
-  return { sandbox, db, get, props, triggers, aiCalls, count };
+  return { sandbox, db, get, props, triggers, aiCalls, count, threads, msg };
 }
 
 const w = world();
@@ -187,10 +192,16 @@ w.db['salesLeads/bob@client.ca'].status = { stringValue: 'won' }; w.db['salesLea
   Object.keys(w2.db).filter(k => k.startsWith('salesEvents/') && w2.db[k].leadKey.stringValue === 'gina@green.io').forEach(k => delete w2.db[k]);
   // time runs out as soon as the older-mail windows start (a busy inbox)
   const S = w2.sandbox.Date, real = S.now, G = w2.sandbox.GmailApp, search = G.search; let late = false;
-  S.now = () => NOW + (late ? 10 * 60e3 : 0); G.search = (q, a, b) => { if (q.includes('before:')) late = true; return search(q, a, b); };
+  S.now = () => NOW + (late ? 10 * 60e3 : 0); G.search = (q, a, b) => { if (/^after:\d+ before:/.test(q)) late = true; return search(q, a, b); };
   w2.sandbox.syncNow(); S.now = real; G.search = search;
   assert(w2.get('salesLeads/gina@green.io'), 'newest lead (6 h ago) is added even while catching up');
   assert(/catching up/.test(w2.get('settings/performance').syncs.jessica_aurorapromotions_ca.gmail.msg), 'status says it is catching up'); }
+// possible leads wait in "To check"; suppliers (shipping emails) and replies don't
+const dana = w.get('salesLeads/dana@dd.com');
+assert(dana && dana.status === 'review' && dana.source === 'Direct email' && dana.details.includes('300 branded mugs'), 'dana ' + JSON.stringify(dana));
+assert.notStrictEqual(w.get('salesLeads/eli@ee.com').status, 'review', 'a lead email in the same run makes it a normal lead');
+assert(!w.get('salesLeads/rep@vendor.com'), 'supplier shipping email is not a possible lead');
+assert(/possible leads to check/.test(w.get('settings/performance').syncs.jessica_aurorapromotions_ca.gmail.msg));
 // other lead-email wordings
 const gina = w.get('salesLeads/gina@green.io');
 assert(gina && gina.source === 'Google Ads' && gina.name === 'Gina Green' && gina.phone === '647-555-0303', 'gina ' + JSON.stringify(gina));
@@ -199,6 +210,9 @@ assert.strictEqual(unread.length, 1, 'a lead email without contact details is st
 assert.strictEqual(w.get(unread[0]).source, 'New lead');
 const st0 = w.get('settings/performance').syncs.jessica_aurorapromotions_ca;
 assert(st0.leadEmails.found >= 4 && st0.leadEmails.unreadable === 1, JSON.stringify(st0.leadEmails));
+w.threads.push([w.msg(NOW - 60e3, 'Leads <noreply@leadsystem.com>', J, 'New lead from Meta', 'Name: Dana Doe\nEmail: dana@dd.com')]);
+w.props.gmailSince = String(NOW - 36e5); w.sandbox.syncNow();
+assert.strictEqual(w.get('salesLeads/dana@dd.com').status, 'active', 'a later lead email confirms a possible lead');
 // the check you can run in the script
 const logs = []; w.sandbox.console.log = x => logs.push(x); w.sandbox.checkLeadEmails(); w.sandbox.console.log = () => {};
 assert(logs.some(l => l.includes('✓ lead') && l.includes('gina@green.io')), logs.join('\n'));

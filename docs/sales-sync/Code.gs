@@ -114,6 +114,7 @@ function syncNow() {
     if (rebuilt && rebuilt.msg) status.rebuilt = rebuilt.msg;
     status.leadEmails = ctx.diag;
     if (ctx.diag.found) res.gmail.msg += ' · ' + ctx.diag.found + ' lead emails' + (ctx.diag.unreadable ? ' (' + ctx.diag.unreadable + ' without email/phone)' : '');
+    if (ctx.diag.toCheck) res.gmail.msg += ' · ' + ctx.diag.toCheck + ' possible leads to check';
     try { fsCommit_([{ update: { name: docName_('settings/performance'), fields: { syncs: toFs_(obj_(ctx.syncKey, status)) } }, updateMask: { fieldPaths: ['syncs.' + ctx.syncKey] } }]); } catch (e) { log_('Could not save status: ' + e.message); }
     var summary = 'Gmail: ' + res.gmail.msg + ' · GoHighLevel: ' + res.ghl.msg + ' · Saved: ' + saved.msg;
     log_(summary);
@@ -137,7 +138,7 @@ function context_() {
     props: props, p: p, mailbox: mailbox, owner: lc_((mine && mine.person) || mailbox), listed: listed,
     domain: mailbox.split('@')[1], syncKey: mailbox.replace(/[^a-z0-9]/g, '_'),
     started: Date.now(), leadStart: +p.leadStart, next: {}, diag: { found: 0, unreadable: 0, recent: [] },
-    subjects: subjects, mode: mode, leadSig: 'v4|' + mode + '|' + subjects.map(lc_).sort().join('|'),
+    subjects: subjects, mode: mode, leadSig: 'v5|' + mode + '|' + subjects.map(lc_).sort().join('|'),
     ghlKey: (p.GHL_KEY || '').trim(), ghlLocation: (p.GHL_LOCATION_ID || '').trim(), aiKey: (p.ANTHROPIC_KEY || '').trim(), aiLeft: CFG.aiPerRun,
     ignore: (p.IGNORE || '').split(/[\s,;]+/).concat(Array.isArray(s.notLeads) ? s.notLeads : []).map(lc_).filter(String)
   };
@@ -293,6 +294,15 @@ function gmailMessage_(ctx, batch, mine, m, threadStart) {
   }
   // 3) received: a reply from a lead (or, in "any new sender" mode, a new lead)
   var isAuto = automated_(from.email, m);
+  // anything else that looks like a new enquiry goes to "To check" in the dashboard (a rep confirms it's a lead)
+  if (ctx.mode !== 'all') {
+    var cand = candidate_(ctx, mine, m, from, subject, isAuto, threadStart);
+    if (cand) {
+      addEvent_(batch, ext_(base, { id: 'gm_' + m.getId(), key: cand.email || phoneKey_(cand.phone), dir: 'in', kind: 'form', via: cand.source, details: cand.details, creates: true, candidate: true }), cand);
+      ctx.diag.toCheck = (ctx.diag.toCheck || 0) + 1;
+      return true;
+    }
+  }
   if (isAuto) {
     if (ctx.mode !== 'all') return false;
     var form = formLead_(ctx, mine, m);
@@ -305,6 +315,28 @@ function gmailMessage_(ctx, batch, mine, m, threadStart) {
   addEvent_(batch, ext_(base, { id: 'gm_' + m.getId(), key: from.email, dir: 'in', kind: 'email', via: 'Gmail', snippet: snippet_(m.getPlainBody()),
     creates: ctx.mode === 'all', before: threadStart < ctx.leadStart }), { name: from.name, email: from.email, source: 'Email' });
   return true;
+}
+
+// Words that suggest a new enquiry (for the "To check" list; lead emails are matched by their subject phrase)
+var ENQUIRY_RE = /\b(lead|enquir\w*|inquir\w*|quote|quotation|pricing|prices?|price list|estimate|interested in|looking for|request(ing)? (a |for |more )?(quote|info|information|pricing|prices|catalog\w*|samples?)|catalog(ue)? request|bulk order|custom (order|print\w*)|branded)\b/i;
+var FORM_SUBJECT_RE = /form|submission|enquir|inquir|contact|quote|lead|request|message from/i;
+/** A possible new lead that isn't a lead email: a first message from someone new asking about products/prices,
+ *  or a website form notification. Returns the contact, or null. */
+function candidate_(ctx, mine, m, from, subject, isAuto, threadStart) {
+  if (/^\s*(re|fw|fwd|aw)\s*:/i.test(subject)) return null;               // replies/forwards aren't new enquiries
+  if (Math.abs(m.getDate().getTime() - threadStart) > 60e3) return null;    // only the first message of a conversation
+  if (isAuto) {
+    if (!FORM_SUBJECT_RE.test(subject)) return null;                        // newsletters, receipts, notifications
+    var f = parseLead_(ctx, mine, m.getPlainBody(), m.getReplyTo());
+    if (!(f.email || phoneKey_(f.phone))) return null;
+    f.source = 'Website form'; return f;
+  }
+  if (skipAddr_(ctx, from.email) || mine[from.email]) return null;
+  var text = subject + '\n' + String(m.getPlainBody() || '').slice(0, 1500);
+  if (!ENQUIRY_RE.test(text)) return null;
+  // people we've written with before (suppliers, existing clients) aren't new leads
+  try { if (GmailApp.search('(from:' + from.email + ' OR to:' + from.email + ') before:' + Math.floor(m.getDate().getTime() / 1000 - 60), 0, 1).length) return null; } catch (e) { /* best effort */ }
+  return { name: from.name, email: from.email, phone: '', company: '', source: 'Direct email', details: (subject ? 'Subject: ' + subject + '\n' : '') + snippet_(m.getPlainBody()) };
 }
 
 var AUTO_RE = /^(no-?reply|do-?not-?reply|donotreply|mailer-daemon|postmaster|bounces?|notifications?|notify|alerts?|news(letter)?|marketing|updates?|wordpress|forms?|webmaster|system|automated|auto)([._+-].*)?@/;
@@ -515,11 +547,16 @@ function save_(ctx, batch) {
     summarize_(ctx, r.lead, old.concat(mineEv));
     delete r.lead.backfillDone; // only ever appended to (markBackfilled_), so two mailboxes can't overwrite each other
     ['status', 'statusAt', 'statusBy', 'statusNote', 'statusUntil'].forEach(function (f) { delete r.lead[f]; }); // set by the rep in the dashboard
+    // a possible lead (not from a lead email) waits in "To check" until a rep confirms it; a later lead email confirms it
+    var realLead = mineEv.some(function (e) { return e.creates && !e.candidate; }) || old.some(function (e) { return e.kind === 'form' && !e.candidate; });
+    if (!lead && !realLead) { r.lead.status = 'review'; r.lead.statusAt = r.lead.updatedAt; r.lead.statusBy = 'sales-sync'; }
+    else if (lead && lead.status === 'review' && realLead) { r.lead.status = 'active'; r.lead.statusAt = r.lead.updatedAt; r.lead.statusBy = 'sales-sync'; }
     writes.push({ update: { name: docName_('salesLeads/' + k), fields: toFs_(r.lead).mapValue.fields }, updateMask: { fieldPaths: Object.keys(r.lead) } });
     r.events.forEach(function (e) {
       var doc = { owner: ctx.owner, mailbox: e.mailbox || ctx.mailbox, leadKey: k, at: e.at, channel: e.channel, dir: e.dir, kind: e.kind, auto: !!e.auto,
         firstContact: !!e.firstContact, subject: e.subject || '', via: e.via || '', snippet: e.snippet || '' };
       if (e.details) doc.details = e.details;
+      if (e.candidate) doc.candidate = true;
       if (e.before) doc.before = true;
       writes.push({ update: { name: docName_('salesEvents/' + e.id), fields: toFs_(doc).mapValue.fields } });
       used++;
