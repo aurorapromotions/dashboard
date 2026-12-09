@@ -488,7 +488,7 @@ function save_(ctx, batch) {
     var r = rollup_(ctx, base, info, old, mineEv);
     summarize_(ctx, r.lead, old.concat(mineEv));
     delete r.lead.backfillDone; // only ever appended to (markBackfilled_), so two mailboxes can't overwrite each other
-    ['status', 'statusAt', 'statusBy', 'statusNote'].forEach(function (f) { delete r.lead[f]; }); // set by the rep in the dashboard
+    ['status', 'statusAt', 'statusBy', 'statusNote', 'statusUntil'].forEach(function (f) { delete r.lead[f]; }); // set by the rep in the dashboard
     writes.push({ update: { name: docName_('salesLeads/' + k), fields: toFs_(r.lead).mapValue.fields }, updateMask: { fieldPaths: Object.keys(r.lead) } });
     r.events.forEach(function (e) {
       var doc = { owner: ctx.owner, mailbox: e.mailbox || ctx.mailbox, leadKey: k, at: e.at, channel: e.channel, dir: e.dir, kind: e.kind, auto: !!e.auto,
@@ -535,6 +535,8 @@ function rollup_(ctx, base, info, oldEvents, newEvents) {
       lastIn = e.at; lastInVia = e.via || (e.channel === 'ghl' ? (e.kind === 'sms' ? 'GHL SMS' : 'GHL email') : 'Gmail');
     } else if (e.dir === 'out') {
       if (!x.old) e.firstContact = !regAt && !firstIn && !lastOut && !lastAuto && !lastIn;
+      // GoHighLevel's welcome SMS/email right after a lead registers is automatic, even if GHL shows a user on it
+      if (e.channel === 'ghl' && regAt && !e.auto) { var dt = Date.parse(e.at) - Date.parse(regAt); if (dt >= -60e3 && dt <= 5 * 60e3) e.auto = true; }
       if (regAt && e.at < regAt) return; // before the lead registered: history only
       if (e.auto) { lastAuto = e.at; autos++; return; }
       outs.push(e.at); lastOut = e.at; lastOutVia = e.kind === 'sms' ? 'SMS' : 'Email';

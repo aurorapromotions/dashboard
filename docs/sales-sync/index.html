@@ -35,14 +35,14 @@ a{color:var(--accent)}
 <div class="hd"><img src="../assets/logo.png" alt="Aurora Promotions"><h1>Sales Sync setup</h1></div>
 <p class="lead">Connects a sales mailbox (Gmail) and, optionally, <b>GoHighLevel</b> to <b>Team Performance → Sales</b>. Do this once for <b>each</b> sales mailbox, signed in as that mailbox (Google only lets a script read its own mailbox). About 5 minutes. It only <b>reads</b>: it never sends, changes or deletes any email, message or contact.</p>
 
-<div class="step latest"><h2><i>★</i>Latest update (9 Dec): publish the rules again</h2>
-<p style="margin:0 0 8px;color:var(--ink-2)"><b>A. Database rules</b> (the dashboard owner, on a computer, about 1 minute). Needed so sales reps can set their own leads' status (and for <b>+ Add lead</b>).</p><ol>
+<div class="step latest"><h2><i>★</i>Latest update (9 Dec, response times): rules + helper</h2>
+<p style="margin:0 0 8px;color:var(--ink-2)"><b>A. Database rules</b> (the dashboard owner, on a computer, about 1 minute). Needed for <b>Pause follow-ups</b>, lead statuses and <b>+ Add lead</b>.</p><ol>
 <li>Click <b>Copy database rules</b> below.</li>
 <li>Open <a href="https://console.firebase.google.com/project/sales-navigator-1b716/firestore/rules" target="_blank" rel="noopener">Firebase → Firestore Database → Rules</a> (signed in as the owner).</li>
 <li>Click inside the rules, press <b>Ctrl+A</b> (Mac: ⌘+A) to select everything, then <b>Ctrl+V</b> (⌘+V) to paste over it.</li>
 <li>Click <b>Publish</b>.</li>
 </ol><div class="copy"><button class="btn" data-copy="firestore.rules">Copy database rules</button><button class="btn sec" data-show="firestore.rules">Show</button><span class="ok" id="ok-firestore.rules"></span></div>
-<p style="margin:14px 0 8px;color:var(--ink-2)"><b>B. Helper code</b> (signed in as jessica@aurorapromotions.ca). A small update that keeps statuses safe when the lead rules change; do it next time you're in the script, it isn't urgent:</p><ol>
+<p style="margin:14px 0 8px;color:var(--ink-2)"><b>B. Helper code</b> (signed in as jessica@aurorapromotions.ca). Recommended: it treats GoHighLevel's welcome SMS/email (sent within 5 minutes of a lead registering) as automatic, so it never counts as the rep's response:</p><ol>
 <li>Click <b>Copy helper code</b> below.</li>
 <li>Open <a href="https://script.google.com" target="_blank" rel="noopener">script.google.com</a> → <b>Aurora Sales Sync</b> → click <b>Code.gs</b> on the left.</li>
 <li>Click inside the code, <b>Ctrl+A</b>, <b>Ctrl+V</b>, then <b>Ctrl+S</b> to save.</li>

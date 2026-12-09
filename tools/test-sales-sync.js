@@ -55,6 +55,7 @@ function world() {
             { id: 'v2', contactId: 'c2', fullName: 'Bob Client', lastMessageDate: NOW - 9 * H },
             { id: 'v3', contactId: 'c3', fullName: 'Dan Random', lastMessageDate: NOW - 8 * H }],
     msgs: { v1: [{ id: 'g1', direction: 'outbound', messageType: 'TYPE_EMAIL', dateAdded: iso(NOW - 19 * H), source: 'workflow', meta: { email: { subject: 'Thanks!' } } },
+                 { id: 'g0', direction: 'outbound', messageType: 'TYPE_SMS', dateAdded: iso(NOW - 20 * H + 120e3), source: 'app', userId: 'u1', body: 'Thanks for your request!' },
                  { id: 'g2', direction: 'outbound', messageType: 'TYPE_SMS', dateAdded: iso(NOW - 12 * H), source: 'app', userId: 'u1', body: 'Hi Cara' },
                  { id: 'g3', direction: 'inbound', messageType: 'TYPE_SMS', dateAdded: iso(NOW - 10 * H), body: 'yes please' },
                  { id: 'g4', direction: 'outbound', messageType: 'TYPE_CALL', dateAdded: iso(NOW - 10 * H) }],
@@ -154,8 +155,9 @@ assert(!w.get('salesLeads/rep@vendor.com') && !w.get('salesEvents/gm_m7'), 'supp
 assert(!w.get('salesLeads/deals@store.com'));
 assert(!w.get('salesLeads/+16475557777'), 'random SMS contact is not a lead');
 const cara = w.get('salesLeads/cara@shop.com');
-assert(cara && cara.source === 'GHL form' && cara.firstOutAt === iso(NOW - 12 * H) && cara.followups === 1 && cara.autoCount === 1 && cara.replies === 1 && cara.needsReply, 'cara ' + JSON.stringify(cara));
+assert(cara && cara.source === 'GHL form' && cara.firstOutAt === iso(NOW - 12 * H) && cara.followups === 1 && cara.autoCount === 2 && cara.replies === 1 && cara.needsReply, 'cara ' + JSON.stringify(cara));
 assert.strictEqual(w.get('salesEvents/ghl_g1').auto, true);
+assert.strictEqual(w.get('salesEvents/ghl_g0').auto, true, 'GHL welcome SMS within 5 minutes of registering is automatic');
 assert(!w.get('salesEvents/ghl_g4'), 'calls not counted');
 const ev = w.get('salesEvents/gm_m1'); assert.strictEqual(ev.mailbox, J); assert.strictEqual(ev.kind, 'form');
 const sync = w.get('settings/performance').syncs.jessica_aurorapromotions_ca;
