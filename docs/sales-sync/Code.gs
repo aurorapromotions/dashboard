@@ -35,7 +35,14 @@ var CFG = {
 
 /** Run this once. Checks everything, turns on the 15-minute timer, does the first sync. */
 function setup() {
-  var ctx = context_();
+  var ctx;
+  try { ctx = context_(); } catch (e) {
+    if (!e.quota) throw e;
+    ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'syncNow') ScriptApp.deleteTrigger(t); });
+    ScriptApp.newTrigger('syncNow').timeBased().everyMinutes(CFG.everyMinutes).create();
+    log_(e.message + ' The timer is on (every ' + CFG.everyMinutes + ' minutes), so nothing else to do.');
+    return;
+  }
   log_('Sales mailbox: ' + ctx.mailbox + (ctx.owner !== ctx.mailbox ? ' (credited to ' + ctx.owner + ')' : ''));
   if (!ctx.listed) log_('Note: add ' + ctx.mailbox + ' in Team Performance → Settings → Sales mailboxes so the dashboard shows it.');
   log_('Database: connected ✓');
@@ -118,7 +125,9 @@ function syncNow() {
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(5000)) return { ok: true, summary: 'already running' };
   try {
-    var ctx = context_(), status = { at: new Date().toISOString(), mailbox: ctx.mailbox, owner: ctx.owner };
+    var ctx;
+    try { ctx = context_(); } catch (e) { if (e.quota) { log_(e.message); return { ok: false, summary: e.message }; } throw e; }
+    var status = { at: new Date().toISOString(), mailbox: ctx.mailbox, owner: ctx.owner };
     var res = {}, batch = { events: [], info: {} };
     // lead rules changed (or first run of this version): rebuild this mailbox's data from scratch
     var rebuilt = ctx.p.leadSig !== ctx.leadSig ? safe_(function () { return rebuild_(ctx); }) : null;
@@ -132,6 +141,10 @@ function syncNow() {
     } else { res.gmail = rebuilt; res.ghl = { ok: true, off: true, msg: 'waiting' }; }
     var saved = safe_(function () { return save_(ctx, batch); });
     if (saved.ok && ctx.backfilled && ctx.backfilled.length) safe_(function () { markBackfilled_(ctx); return { ok: true }; });
+    if (saved.ok && ctx.newLeadKeys && ctx.newLeadKeys.length) {
+      var pend = []; try { pend = JSON.parse(ctx.props.getProperty ? (ctx.props.getProperty('pendingBackfill') || '[]') : '[]'); } catch (e) { pend = []; }
+      ctx.props.setProperty('pendingBackfill', JSON.stringify(pend.concat(ctx.newLeadKeys).slice(-300)));
+    }
     var cleaned = safe_(function () { return cleanNotLeads_(ctx); });
     if (cleaned.msg) saved.msg += ' · ' + cleaned.msg;
     var ai = ctx.aiKey ? safe_(function () { return staleSummaries_(ctx); }) : null;
@@ -225,9 +238,22 @@ function historyLeads_(ctx, batch) {
 function backfillLeads_(ctx, batch) {
   var mine = {}; mine[ctx.mailbox] = 1;
   GmailApp.getAliases().forEach(function (a) { mine[lc_(a)] = 1; });
-  var todo = fsQuery_('salesLeads', null, null, ['backfillDone', 'email', 'phone', 'status']).filter(function (d) {
-    return (d.data.backfillDone || []).indexOf(ctx.btag) < 0 && d.data.status !== 'notlead';
-  }).slice(0, 25);
+  // reading every lead costs a database read per lead, so: scan all leads (at most every 30 min) only until each one
+  // has been looked back for; after that, only the new leads from recent runs
+  var pending = []; try { pending = JSON.parse(ctx.p.pendingBackfill || '[]'); } catch (e) { pending = []; }
+  var scanning = ctx.p.backfillScan !== ctx.btag, todo = [];
+  if (scanning && Date.now() - (+ctx.p.backfillScanAt || 0) > 30 * 60e3) {
+    ctx.props.setProperty('backfillScanAt', String(Date.now()));
+    todo = fsQuery_('salesLeads', null, null, ['backfillDone', 'email', 'phone', 'status']).filter(function (d) {
+      return (d.data.backfillDone || []).indexOf(ctx.btag) < 0 && d.data.status !== 'notlead';
+    });
+    if (!todo.length) ctx.props.setProperty('backfillScan', ctx.btag);
+    todo = todo.slice(0, 60);
+  } else if (pending.length) {
+    var got = fsGetMany_(pending.slice(0, 25).map(function (k) { return 'salesLeads/' + k; }));
+    todo = Object.keys(got).map(function (p) { return { id: p.split('/')[1], data: got[p] }; }).filter(function (d) { return (d.data.backfillDone || []).indexOf(ctx.btag) < 0; });
+    ctx.props.setProperty('pendingBackfill', JSON.stringify(pending.slice(25)));
+  }
   var n = 0; ctx.backfilled = [];
   todo.forEach(function (d) {
     if (ranFor_(ctx, 210e3)) return;
@@ -611,9 +637,7 @@ function addEvent_(batch, ev, contact) {
 function save_(ctx, batch) {
   if (!batch.events.length) return { ok: true, msg: 'nothing new' };
   // 1) drop events already saved (runs overlap on purpose, so this keeps counts exact) and not-leads
-  var seen = {}, evs = batch.events.filter(function (e) { if (seen[e.id]) return false; seen[e.id] = 1; return true; });
-  var existing = fsGetMany_(evs.map(function (e) { return 'salesEvents/' + e.id; }));
-  evs = evs.filter(function (e) { return !existing['salesEvents/' + e.id] && !ignoredKey_(ctx, e.key); });
+  var seen = {}, evs = batch.events.filter(function (e) { if (seen[e.id] || ignoredKey_(ctx, e.key)) return false; seen[e.id] = 1; return true; });
   if (!evs.length) return { ok: true, msg: 'nothing new' };
   // 2) match each message to its lead by email or phone: a GoHighLevel contact may have another email, or only a phone
   var initKeys = Object.keys(evs.reduce(function (o, e) { o[e.key] = 1; return o; }, {}));
@@ -624,6 +648,8 @@ function save_(ctx, batch) {
   initKeys.forEach(function (k) { var pk = phoneKey_((batch.info[k] || {}).phone) || (k.charAt(0) === '+' ? k : ''); if (k.indexOf('@') > 0 && pk && isLeadKey(k)) byPhone[pk] = k; });
   initKeys.forEach(function (k) {
     if (isLeadKey(k)) return;
+    // look-ups cost database reads: only for GoHighLevel contacts (Gmail messages match by their email address)
+    if (!evs.some(function (e) { return e.key === k && e.channel === 'ghl'; })) return;
     var info = batch.info[k] || {}, pk = k.charAt(0) === '+' ? k : phoneKey_(info.phone), hit = '';
     if (pk) hit = byPhone[pk] || fsQueryIds_('salesLeads', 'phoneKey', pk)[0] || '';
     if (!hit && k.indexOf('@') > 0) hit = fsQueryIds_('salesLeads', 'email', k).filter(function (x) { return x !== k; })[0] || '';
@@ -636,7 +662,17 @@ function save_(ctx, batch) {
   evs.forEach(function (e) { if (alias[e.key]) e.key = alias[e.key]; });
   // 3) current leads; in "lead emails" mode, messages with people who aren't leads are dropped
   var keys = Object.keys(evs.reduce(function (o, e) { o[e.key] = 1; return o; }, {}));
-  var leads = fsGetMany_(keys.map(function (k) { return 'salesLeads/' + k; }));
+  var leads = {};
+  keys.forEach(function (k) { if (have['salesLeads/' + k]) leads['salesLeads/' + k] = have['salesLeads/' + k]; });
+  var more = fsGetMany_(keys.filter(function (k) { return initKeys.indexOf(k) < 0; }).map(function (k) { return 'salesLeads/' + k; }));
+  Object.keys(more).forEach(function (p) { leads[p] = more[p]; });
+  // keep only messages that belong to a lead (or start one), then skip those already saved
+  evs = evs.filter(function (e) { return leads['salesLeads/' + e.key] || evs.some(function (x) { return x.key === e.key && x.creates; }); });
+  if (!evs.length) return { ok: true, msg: 'nothing new' };
+  var existing = fsGetMany_(evs.map(function (e) { return 'salesEvents/' + e.id; }));
+  evs = evs.filter(function (e) { return !existing['salesEvents/' + e.id]; });
+  if (!evs.length) return { ok: true, msg: 'nothing new' };
+  keys = Object.keys(evs.reduce(function (o, e) { o[e.key] = 1; return o; }, {}));
   var writes = [], newLeads = 0, used = 0;
   keys.forEach(function (k) {
     var lead = leads['salesLeads/' + k], mineEv = evs.filter(function (e) { return e.key === k; });
@@ -644,7 +680,7 @@ function save_(ctx, batch) {
     var old = lead ? fsQueryEvents_(k) : [];
     var info = batch.info[k] || {};
     var base = lead || { owner: ctx.owner, knownBefore: ctx.mode === 'all' && !mineEv.some(function (e) { return e.kind === 'form'; }) && knownBefore_(ctx, info.email, mineEv) };
-    if (!lead) newLeads++;
+    if (!lead) { newLeads++; (ctx.newLeadKeys = ctx.newLeadKeys || []).push(k); }
     var r = rollup_(ctx, base, info, old, mineEv);
     summarize_(ctx, r.lead, old.concat(mineEv));
     delete r.lead.backfillDone; // only ever appended to (markBackfilled_), so two mailboxes can't overwrite each other
@@ -803,6 +839,7 @@ function fs_(method, url, body) {
   });
   var code = r.getResponseCode(), text = r.getContentText();
   if (code === 403 || code === 401) throw new Error('The dashboard database refused this account (' + code + '). In Google Cloud → IAM for project ' + CFG.project + ', give this email the role "Cloud Datastore User". Details: ' + text.slice(0, 300));
+  if (code === 429) { var q = new Error('The database daily free limit is used up. It resets at midnight Pacific time (3 AM Toronto); the helper carries on by itself after that.'); q.quota = true; throw q; }
   if (code >= 300) throw new Error('Database error ' + code + ': ' + text.slice(0, 300));
   return JSON.parse(text || '{}');
 }

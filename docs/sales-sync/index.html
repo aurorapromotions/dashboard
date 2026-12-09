@@ -35,7 +35,7 @@ a{color:var(--accent)}
 <div class="hd"><img src="../assets/logo.png" alt="Aurora Promotions"><h1>Sales Sync setup</h1></div>
 <p class="lead">Connects a sales mailbox (Gmail) and, optionally, <b>GoHighLevel</b> to <b>Team Performance → Sales</b>. Do this once for <b>each</b> sales mailbox, signed in as that mailbox (Google only lets a script read its own mailbox). About 5 minutes. It only <b>reads</b>: it never sends, changes or deletes any email, message or contact.</p>
 
-<div class="step latest"><h2><i>★</i>Latest update (10 Dec, missing conversations): helper + one repair run</h2>
+<div class="step latest"><h2><i>★</i>Latest update (10 Dec, uses far less of the database): helper only</h2>
 <p style="margin:0 0 8px;color:var(--ink-2)">The database rules haven't changed since the last update. If you already published them, skip A. Only <b>B</b> is needed.</p>
 <details><summary style="cursor:pointer;color:var(--ink-2)">A. Database rules (only if not published yet)</summary><p style="margin:8px 0 8px;color:var(--ink-2)"><b>A. Database rules</b> (the dashboard owner, on a computer, about 1 minute). Needed for the <b>Not a lead</b> button.</p><ol>
 <li>Click <b>Copy database rules</b> below.</li>
@@ -44,7 +44,7 @@ a{color:var(--accent)}
 <li>Click <b>Publish</b>.</li>
 </ol><div class="copy"><button class="btn" data-copy="firestore.rules">Copy database rules</button><button class="btn sec" data-show="firestore.rules">Show</button><span class="ok" id="ok-firestore.rules"></span></div>
 </details>
-<p style="margin:14px 0 8px;color:var(--ink-2)"><b>B. Helper code</b> (signed in as jessica@aurorapromotions.ca). Matches messages to a lead by email <b>or phone</b> (GoHighLevel contacts often have another email or only a phone), counts emails sent to several people (To and CC), and fetches GoHighLevel history again now that it's connected:</p><ol>
+<p style="margin:14px 0 8px;color:var(--ink-2)"><b>B. Helper code</b> (signed in as jessica@aurorapromotions.ca). Uses far fewer database reads (the free plan allows 50,000 a day), and if the daily limit is reached it waits quietly and carries on after the reset (midnight Pacific / 3 AM Toronto). You can paste it now even if the limit is used up:</p><ol>
 <li>Click <b>Copy helper code</b> below.</li>
 <li>Open <a href="https://script.google.com" target="_blank" rel="noopener">script.google.com</a> → <b>Aurora Sales Sync</b> → click <b>Code.gs</b> on the left.</li>
 <li>Click inside the code, <b>Ctrl+A</b>, <b>Ctrl+V</b>, then <b>Ctrl+S</b> to save.</li>

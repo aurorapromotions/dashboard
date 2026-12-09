@@ -132,7 +132,7 @@ function world() {
   };
   const sandbox = {
     console: { log: () => {} }, GmailApp, UrlFetchApp,
-    PropertiesService: { getScriptProperties: () => ({ getProperties: () => Object.assign({}, props), setProperty: (k, v) => props[k] = v, deleteProperty: k => delete props[k] }) },
+    PropertiesService: { getScriptProperties: () => ({ getProperties: () => Object.assign({}, props), getProperty: k => props[k] === undefined ? null : props[k], setProperty: (k, v) => props[k] = v, deleteProperty: k => delete props[k] }) },
     LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock: () => {} }) },
     ScriptApp: { getOAuthToken: () => 'tok', getProjectTriggers: () => triggers, deleteTrigger: () => {}, newTrigger: () => ({ timeBased: () => ({ everyMinutes: () => ({ create: () => triggers.push(1) }) }) }) },
     Session: { getEffectiveUser: () => ({ getEmail: () => 'Jessica@aurorapromotions.ca' }) },
@@ -240,6 +240,10 @@ assert.strictEqual(w.get('salesLeads/dana@dd.com').status, 'active', 'a later le
 // the repair run: logs every lead with no conversation and what it found
 { const logs2 = []; w.sandbox.console.log = x => logs2.push(x); w.sandbox.checkConversations(); w.sandbox.console.log = () => {};
   assert(logs2.some(l => /leads show no conversation/.test(l)) && logs2.some(l => /^Saved:/.test(l)), logs2.join('\n')); }
+// the database's daily limit (429): the run stops with a clear message instead of an error
+{ const w3 = world(); const f = w3.sandbox.UrlFetchApp.fetch; w3.sandbox.UrlFetchApp.fetch = (u, o) => u.includes('firestore') ? { getResponseCode: () => 429, getContentText: () => '{}' } : f(u, o);
+  const r = w3.sandbox.syncNow(); assert(!r.ok && /daily free limit/.test(r.summary), JSON.stringify(r));
+  w3.sandbox.setup(); assert.strictEqual(w3.triggers.length, 1, 'setup still turns the timer on'); }
 // the check you can run in the script
 const logs = []; w.sandbox.console.log = x => logs.push(x); w.sandbox.checkLeadEmails(); w.sandbox.console.log = () => {};
 assert(logs.some(l => l.includes('✓ lead') && l.includes('gina@green.io')), logs.join('\n'));

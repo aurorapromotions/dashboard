@@ -997,7 +997,10 @@ const since=(()=>{const d=new Date();d.setDate(d.getDate()-120);return dayKey(d)
 },onErr);
 // sales tracking (written only by the connector): managers see all, the mailbox owner sees their own
 (FULL?db.collection("salesLeads"):db.collection("salesLeads").where("owner","==",me)).onSnapshot(snap=>{RAW_LEADS=snap.docs.map(d=>Object.assign({},d.data(),{_id:d.id}));applyNotLeads();refresh()},()=>{});
-(FULL?db.collection("salesEvents"):db.collection("salesEvents").where("owner","==",me)).onSnapshot(snap=>{RAW_EVENTS=snap.docs.map(d=>d.data());applyNotLeads();refresh()},()=>{});
+// the last 4 months of messages (each document loaded counts against the database's daily limit);
+// a lead's full conversation is loaded when it's opened
+const evSince=(()=>{const d=new Date();d.setDate(d.getDate()-120);return d.toISOString()})();
+(FULL?db.collection("salesEvents").where("at",">=",evSince):db.collection("salesEvents").where("owner","==",me)).onSnapshot(snap=>{RAW_EVENTS=snap.docs.map(d=>d.data());applyNotLeads();refresh()},()=>{});
 $("#page").hidden=false;render();
 });
 </script>
