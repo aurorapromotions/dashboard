@@ -173,6 +173,8 @@ assert.strictEqual(zoe.followups, 1); assert.strictEqual(zoe.firstOutAt, iso(NOW
 assert.strictEqual(zoe.replies, 1); assert.strictEqual(zoe.lastReplyAt, iso(NOW - 3 * D)); assert.strictEqual(zoe.needsReply, true);
 assert.deepStrictEqual(zoe.backfillDone, [J]);
 assert(w.get('salesEvents/gm_m10'), 'the older email is kept as history in the conversation');
+// a rep marks Bob as won in the dashboard; later syncs and a rebuild keep it
+w.db['salesLeads/bob@client.ca'].status = { stringValue: 'won' }; w.db['salesLeads/bob@client.ca'].statusBy = { stringValue: J };
 // a second, overlapping run must not double count
 const nEv = w.count('salesEvents/'), nLead = w.count('salesLeads/');
 w.props.gmailSince = String(NOW - 4 * D); w.props.ghlSince = String(NOW - 4 * D); w.props.ghlContactsSince = String(NOW - 4 * D);
@@ -184,6 +186,7 @@ w.sandbox.syncNow();
 assert(w.get('salesLeads/rep@vendor.com'), 'any-sender mode includes the supplier');
 assert.strictEqual(w.get('salesLeads/ann@acme.com').followups, 2, 'rebuild does not double count');
 assert(w.get('salesEvents/man_1') && w.get('salesLeads/zoe@z.com').followups === 1, 'a rebuild keeps hand-added leads');
+assert.strictEqual(w.get('salesLeads/bob@client.ca').status, 'won', 'syncs and rebuilds keep the status a rep set');
 // back to lead emails only; then mark Ann's company as not a lead
 w.db['settings/performance'].leadMode = { stringValue: 'subjects' };
 w.sandbox.syncNow();

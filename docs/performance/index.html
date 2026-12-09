@@ -430,8 +430,13 @@ const daysBetween=(a,b)=>Math.round((startDay(b)-startDay(a))/864e5);
 const shortD=v=>v?new Date(v).toLocaleDateString("en-CA",{month:"short",day:"numeric"}):"—";
 const leadDate=l=>l.registeredAt||l.firstInAt||"";
 const leadName=l=>l.name||l.email||l.phone||l._id;
-const leadState=l=>((SET.leadStatus||{})[l._id]||{}).s||"active";
-const STATE_LABEL={won:"Won",lost:"Lost",stopped:"Follow-ups stopped"};
+// lead status lives on the lead (status/statusAt/statusBy/statusNote), set by its sales rep or a manager;
+// statuses set before 9 Dec were kept in settings/performance.leadStatus and still count
+const leadStatus=l=>l.status?{s:l.status,at:l.statusAt,by:l.statusBy,note:l.statusNote}:((SET.leadStatus||{})[l._id]||{});
+const leadState=l=>leadStatus(l).s||"active";
+const STATE_LABEL={won:"Won",lost:"Lost",stopped:"No follow-ups needed",optout:"Client asked to stop",active:"Open"};
+const STATE_HELP={won:"they ordered",lost:"went elsewhere / not buying",stopped:"no more follow-ups required",optout:"the client asked us to stop contacting them"};
+const canSetStatus=l=>FULL||l.owner===me;
 const scheduleText=()=>{const d=SET.followupDays;return `Day ${d.join(", ")}, then every ${SET.followupThen} days`};
 // What a lead needs next. Day 1 = the day the lead registered (or the client's last reply, which restarts
 // the schedule); follow-up N is due on the Nth schedule day. Only emails/SMS sent by hand count.
@@ -447,7 +452,7 @@ function nextStep(l){
 }
 const isDue=x=>x.kind==="reply"||(x.kind==="followup"&&x.late>=0);
 function stepPill(x){
-  if(x.kind==="closed")return `<span class="pill">${esc(x.label)}</span>`;
+  if(x.kind==="closed")return `<span class="pill ${x.label==="Won"?"good":""}">${esc(x.label)}</span>`;
   if(x.kind==="reply")return `<span class="pill crit">${x.first?"First response needed":"Client is waiting for a reply"}${x.late?` · ${plural(x.late,"day")}`:""}</span>`;
   if(x.kind==="followup"){
     if(x.late>0)return `<span class="pill crit">Follow-up ${x.n} overdue · ${plural(x.late,"day")}</span>`;
@@ -496,9 +501,10 @@ function salesMini(){
 function renderSales(){
   const el=$("#v-sales");
   if(!connected()){el.innerHTML=`<div style="text-align:right;margin-bottom:12px"><button class="ap-btn ap-primary" type="button" data-addlead>+ Add lead</button></div><div class="card empty"><h3>Not connected yet</h3>Once a sales mailbox is connected (Settings → Sales mailboxes, then the <a href="../sales-sync/">Sales Sync setup</a>), every lead email (like "New lead from Meta!"), follow-up and reply from Gmail, and every SMS and email in GoHighLevel shows up here automatically.</div>`;return}
-  const s=salesStats(),r=range(ui.period),open=ui.leads==="open";
-  const leads=(open?LEADS.filter(l=>leadState(l)==="active"&&leadDate(l)):LEADS.filter(l=>leadDate(l)&&inRange(dayKey(new Date(leadDate(l))),r)))
-    .sort((a,b)=>String(leadDate(b)).localeCompare(String(leadDate(a))));
+  const s=salesStats(),r=range(ui.period),open=ui.leads==="open",closed=ui.leads==="closed";
+  const leads=(open?LEADS.filter(l=>leadState(l)==="active"&&leadDate(l)):closed?LEADS.filter(l=>leadState(l)!=="active")
+    :LEADS.filter(l=>leadDate(l)&&inRange(dayKey(new Date(leadDate(l))),r)))
+    .sort((a,b)=>closed?String(leadStatus(b).at||"").localeCompare(String(leadStatus(a).at||"")):String(leadDate(b)).localeCompare(String(leadDate(a))));
   const src={};s.newLeads.forEach(l=>{const k=l.source||"Email";src[k]=(src[k]||0)+1});
   const what=o=>o.x.kind==="reply"?(o.x.first?"New lead: send the first response":"Client wrote: reply"):`Follow-up ${o.x.n} (day ${o.x.day})`;
   const when=o=>o.x.kind==="reply"?`waiting ${hours(Date.now()-new Date(o.x.since))}`:o.x.late>0?`<span class="late">${plural(o.x.late,"day")} overdue</span>`:"today";
@@ -510,15 +516,15 @@ function renderSales(){
           <td class="nowrap">${o.l.lastOutAt?fmtDT(o.l.lastOutAt):"Not yet"}</td><td class="nowrap">${o.l.replies?`Yes · ${shortD(o.l.lastReplyAt)}`:"Not yet"}</td></tr>`).join("")}</tbody></table></div>`
           :'<div class="empty" style="padding:18px 0">Nothing due. Every lead has been answered and followed up. 🎉</div>'}</div></section>
       <section class="card c4"><div class="card-h"><h2>Where leads came from</h2><span class="hint">${esc(periodLabel())}</span></div><div class="card-b">${brk(Object.entries(src).sort((a,b)=>b[1]-a[1]))}</div></section>
-      <section class="card c12"><div class="card-h"><h2>${open?"All open leads":`Leads registered ${esc(periodLabel())}`}</h2>
-          <span class="seg" role="group" aria-label="Which leads" style="margin-left:auto"><button data-leads="period" aria-pressed="${!open}">${esc(periodLabel())}</button><button data-leads="open" aria-pressed="${open}">All open</button></span></div>
+      <section class="card c12"><div class="card-h"><h2>${open?"All open leads":closed?"Closed leads":`Leads registered ${esc(periodLabel())}`}</h2>
+          <span class="seg" role="group" aria-label="Which leads" style="margin-left:auto"><button data-leads="period" aria-pressed="${!open&&!closed}">${esc(periodLabel())}</button><button data-leads="open" aria-pressed="${open}">All open</button><button data-leads="closed" aria-pressed="${closed}">Won / lost / stopped</button></span></div>
         <div class="card-b">${leads.length?`<div class="tw"><table><thead><tr><th>Lead</th><th>Source</th><th>Registered</th><th>First email</th><th>Last email sent</th><th>Client replied</th><th class="num">Follow-ups</th><th>Next step</th></tr></thead><tbody>
           ${leads.map(l=>{const w=l.firstOutAt?new Date(l.firstOutAt)-new Date(leadDate(l)):null;
             return `<tr class="click" data-lead="${esc(l._id)}"><td><b>${esc(leadName(l))}</b><small>${esc(l.company||l.email||l.phone||"")}</small></td><td>${esc(l.source||"Email")}</td>
             <td class="nowrap">${fmtDT(leadDate(l))}</td><td class="nowrap">${l.firstOutAt?`${shortD(l.firstOutAt)} <small>${hours(w)} later</small>`:'<span class="late">Not yet</span>'}</td>
             <td class="nowrap">${l.lastOutAt?fmtDT(l.lastOutAt):"—"}</td><td class="nowrap">${l.replies?`<span class="good">Yes</span> · ${shortD(l.lastReplyAt)}`:"Not yet"}</td>
             <td class="num">${+l.followups||0}</td><td>${stepPill(nextStep(l))}</td></tr>`}).join("")}</tbody></table></div>`
-          :`<div class="empty" style="padding:18px 0">${open?"No open leads.":"No new leads in this period."}</div>`}
+          :`<div class="empty" style="padding:18px 0">${open?"No open leads.":closed?"No closed leads yet.":"No new leads in this period."}</div>`}
           <p class="hint" style="margin:10px 0 0">Follow-up schedule: ${esc(scheduleText())}. Day 1 is the day the lead registered; a reply from the client restarts it.${FULL?' Change it in Settings.':""}</p></div></section>
     </div>`;
 }
@@ -555,10 +561,14 @@ async function openLead(id){
     <fieldset><legend>Summary</legend><p id="lead-sum" style="margin:0;line-height:1.5">${l.summary?esc(l.summary):'<span class="hint">Loading…</span>'}</p><small class="hint">${l.summary?`Written by AI from the messages${l.summaryAt?`, ${shortD(l.summaryAt)}`:""}.`:"Automatic summary from the dates and messages."}</small></fieldset>
     ${l.details?`<fieldset><legend>From the lead form</legend><div style="white-space:pre-wrap;font-size:13px">${esc(l.details)}</div></fieldset>`:""}
     <fieldset><legend>Conversation</legend><div class="tl" id="lead-tl"><div class="hint">Loading…</div></div></fieldset>
-    ${FULL?`<fieldset><legend>Lead status</legend><div style="display:flex;gap:8px;flex-wrap:wrap">
-        ${st==="active"?`<button class="ap-btn ap-small" data-st="won">Won 🎉</button><button class="ap-btn ap-small" data-st="lost">Lost</button><button class="ap-btn ap-small" data-st="stopped">Stop follow-ups</button>`
-          :`<span class="pill">${esc(STATE_LABEL[st]||st)}</span><button class="ap-btn ap-small" data-st="active">Reopen</button>`}</div>
-        <p class="hint" style="margin:6px 0 0">Won, lost or stopped leads leave the to-do list.</p></fieldset>
+    <fieldset><legend>Lead status</legend>${(()=>{const ls=leadStatus(l);
+      const cur=`<p style="margin:0 0 8px"><span class="pill ${st==="won"?"good":st==="active"?"info":""}">${esc(STATE_LABEL[st]||st)}</span>${st!=="active"&&ls.at?` <span class="hint">${shortD(ls.at)}${ls.by?` by ${esc(nameOf(ls.by))}`:""}</span>`:""}${ls.note?`<br><span class="hint">“${esc(ls.note)}”</span>`:""}</p>`;
+      if(!canSetStatus(l))return cur+`<p class="hint" style="margin:0">${esc(nameOf(l.owner)||"The sales rep")} or a manager can change this.</p>`;
+      return cur+`<div style="display:flex;gap:8px;flex-wrap:wrap">${["won","lost","stopped","optout"].filter(k=>k!==st).map(k=>`<button class="ap-btn ap-small" data-st="${k}" title="${esc(STATE_HELP[k])}">${k==="won"?"Won 🎉":esc(STATE_LABEL[k])}</button>`).join("")}
+        ${st!=="active"?'<button class="ap-btn ap-small ap-primary" data-st="active">Reopen</button>':""}</div>
+        <label class="ap-field" style="margin-top:8px"><span>Note (optional)</span><input id="st-note" maxlength="200" placeholder="e.g. Ordered 500 pens · chose a cheaper supplier · asked not to be contacted"></label>
+        <p class="hint" style="margin:6px 0 0">Won, lost, no follow-ups needed, and client asked to stop all take the lead off the to-do list. Reopen puts it back on the follow-up schedule.</p>`})()}</fieldset>
+    ${FULL?`
       ${l.manual&&(+l.messageCount||1)<=1?`<fieldset><legend>Added by mistake?</legend><button class="ap-btn ap-small ap-danger" id="ml-del">Delete this lead</button> <span class="hint">Only possible before any message with them is tracked.</span></fieldset>`:""}
       <fieldset><legend>Not a client or lead?</legend><p class="hint" style="margin:0 0 8px">Suppliers, team members and others: remove them from the sales numbers. Undo any time in Settings → Not leads.</p>
       <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="ap-btn ap-small" id="nl-one">Not a lead: just ${esc(l._id)}</button>
@@ -575,8 +585,10 @@ async function openLead(id){
     catch(e){APP.toast(err(e))}}}
   if($("#nl-dom"))$("#nl-dom").onclick=()=>mark(dom);
   $("#drawer-root").querySelectorAll("[data-st]").forEach(b=>b.onclick=async()=>{
-    try{await db.doc("settings/performance").set({leadStatus:{...(SET.leadStatus||{}),[l._id]:{s:b.dataset.st,at:new Date().toISOString(),by:me}}},{merge:true});
-      close();APP.toast(b.dataset.st==="active"?"Lead reopened":`Marked as ${STATE_LABEL[b.dataset.st]}`)}catch(e){APP.toast(err(e))}
+    const k=b.dataset.st,note=k==="active"?"":(($("#st-note")||{}).value||"").trim().slice(0,200);
+    try{await db.collection("salesLeads").doc(l._id).update({status:k,statusAt:new Date().toISOString(),statusBy:me,statusNote:note});
+      close();APP.toast(k==="active"?"Lead reopened":`Marked as ${STATE_LABEL[k]}`)}
+    catch(e){APP.toast(e&&e.code==="permission-denied"?"Couldn't change it: the database rules need updating (Handbook → Sales Sync).":err(e))}
   });
   try{
     let q=db.collection("salesEvents").where("leadKey","==",l._id);if(!FULL)q=q.where("owner","==",me);

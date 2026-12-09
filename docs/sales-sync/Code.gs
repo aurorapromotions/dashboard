@@ -127,8 +127,9 @@ function rebuild_(ctx) {
   var writes = ids.map(function (id) { return { delete: docName_('salesEvents/' + id) }; });
   fsCommit_(writes);
   var gone = 0;
-  fsQueryIds_('salesLeads', 'owner', ctx.owner).forEach(function (k) {
-    if (!fsQueryIds_('salesEvents', 'leadKey', k).length) { fsCommit_([{ delete: docName_('salesLeads/' + k) }]); gone++; }
+  fsQuery_('salesLeads', 'owner', ctx.owner, ['status']).forEach(function (d) {
+    if (d.data.status && d.data.status !== 'active') return; // a rep decided this lead's status: keep it
+    if (!fsQueryIds_('salesEvents', 'leadKey', d.id).length) { fsCommit_([{ delete: docName_('salesLeads/' + d.id) }]); gone++; }
   });
   ['gmailSince', 'ghlSince', 'ghlContactsSince'].forEach(function (k) { delete ctx.p[k]; ctx.props.deleteProperty(k); });
   ctx.props.setProperty('leadSig', ctx.leadSig);
@@ -487,6 +488,7 @@ function save_(ctx, batch) {
     var r = rollup_(ctx, base, info, old, mineEv);
     summarize_(ctx, r.lead, old.concat(mineEv));
     delete r.lead.backfillDone; // only ever appended to (markBackfilled_), so two mailboxes can't overwrite each other
+    ['status', 'statusAt', 'statusBy', 'statusNote'].forEach(function (f) { delete r.lead[f]; }); // set by the rep in the dashboard
     writes.push({ update: { name: docName_('salesLeads/' + k), fields: toFs_(r.lead).mapValue.fields }, updateMask: { fieldPaths: Object.keys(r.lead) } });
     r.events.forEach(function (e) {
       var doc = { owner: ctx.owner, mailbox: e.mailbox || ctx.mailbox, leadKey: k, at: e.at, channel: e.channel, dir: e.dir, kind: e.kind, auto: !!e.auto,

@@ -130,7 +130,8 @@ service cloud.firestore {
     // which uses a server key and doesn't go through these rules. The mailbox owner sees their own.
     // Written by the Sales Sync helper (Google account with IAM access, bypasses these rules).
     // From the dashboard, anyone with Team Performance access can only ADD a lead by hand (plus its one
-    // "lead added" event); full users can delete such a lead. Nothing else is writable here.
+    // "lead added" event), the lead's rep or a manager can set its status, and full users can delete a
+    // hand-added lead. Nothing else is writable here.
     function manualAdd() {
       return perf() != 'none' && request.resource.data.manual == true && request.resource.data.addedBy == email()
         && request.resource.data.owner is string && request.resource.data.owner.size() > 3;
@@ -139,7 +140,12 @@ service cloud.firestore {
       allow read: if perf() == 'full' || (perf() == 'limited' && resource.data.owner == email());
       allow create: if manualAdd() && (request.resource.data.email == id || request.resource.data.phoneKey == id);
       allow delete: if perf() == 'full' && resource.data.get('manual', false) == true;
-      allow update: if false;
+      // the lead's sales rep (or a manager) sets its status: won, lost, no follow-ups needed, client asked to stop, or open
+      allow update: if (perf() == 'full' || (perf() == 'limited' && resource.data.owner == email()))
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'statusAt', 'statusBy', 'statusNote'])
+        && request.resource.data.status in ['active', 'won', 'lost', 'stopped', 'optout']
+        && request.resource.data.statusBy == email()
+        && request.resource.data.get('statusNote', '') is string && request.resource.data.get('statusNote', '').size() <= 200;
     }
     match /salesEvents/{id} {
       allow read: if perf() == 'full' || (perf() == 'limited' && resource.data.owner == email());
