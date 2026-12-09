@@ -11,7 +11,7 @@
  * How leads are found (Settings → Lead emails):
  *  - an email whose subject contains a lead phrase ("New lead from Paid Search!") is a new lead;
  *    name, email, phone and details are read from the email body, the source is the text after the phrase;
- *  - new GoHighLevel contacts are new leads;
+ *  - GoHighLevel never creates a lead: its SMS/emails are added to the lead with the same email or phone;
  *  - optionally ("Also any new sender") anyone new who writes in;
  *  - leads added by hand in the dashboard (each mailbox also looks back 180 days for emails with them).
  * After that, emails/SMS sent to the lead count as follow-ups and their answers as replies.
@@ -111,7 +111,7 @@ function context_() {
     props: props, p: p, mailbox: mailbox, owner: lc_((mine && mine.person) || mailbox), listed: listed,
     domain: mailbox.split('@')[1], syncKey: mailbox.replace(/[^a-z0-9]/g, '_'),
     started: Date.now(), leadStart: +p.leadStart, next: {},
-    subjects: subjects, mode: mode, leadSig: 'v2|' + mode + '|' + subjects.map(lc_).sort().join('|'),
+    subjects: subjects, mode: mode, leadSig: 'v3|' + mode + '|' + subjects.map(lc_).sort().join('|'),
     ghlKey: (p.GHL_KEY || '').trim(), ghlLocation: (p.GHL_LOCATION_ID || '').trim(), aiKey: (p.ANTHROPIC_KEY || '').trim(), aiLeft: CFG.aiPerRun,
     ignore: (p.IGNORE || '').split(/[\s,;]+/).concat(Array.isArray(s.notLeads) ? s.notLeads : []).map(lc_).filter(String)
   };
@@ -367,25 +367,11 @@ function ghl_(ctx, method, path, body) {
 }
 
 function syncGhl_(ctx, batch) {
-  var loc = encodeURIComponent(ctx.ghlLocation), runStart = Date.now(), done = true, nMsg = 0, nNew = 0;
+  var loc = encodeURIComponent(ctx.ghlLocation), runStart = Date.now(), done = true, nMsg = 0;
   var base = { channel: 'ghl', mailbox: ctx.mailbox };
-  // 1) new contacts (forms, funnels, chat widget, imports) = new leads
-  var cSince = +ctx.p.ghlContactsSince || ctx.leadStart;
-  for (var page = 1; page <= 20 && done; page++) {
-    var cr = ghl_(ctx, 'post', '/contacts/search', { locationId: ctx.ghlLocation, page: page, pageLimit: 100, sort: [{ field: 'dateAdded', direction: 'desc' }] });
-    var list = cr.contacts || [], older = false;
-    for (var i = 0; i < list.length; i++) {
-      var c = list[i], added = Date.parse(c.dateAdded || '');
-      if (!added || added < cSince) { older = true; break; }
-      var ci = ghlContact_(c);
-      if (!ci.key || skipAddr_(ctx, ci.email)) continue;
-      addEvent_(batch, ext_(base, { id: 'ghc_' + c.id, key: ci.key, at: new Date(added).toISOString(), dir: 'in', kind: 'form', auto: false, subject: ci.source, via: ci.source, creates: true }), ci);
-      nNew++;
-    }
-    if (older || list.length < 100) break;
-    if (outOfTime_(ctx)) done = false;
-  }
-  // 2) conversations with new messages: SMS and email, manual and automated
+  // GoHighLevel never creates a lead (leads come only from the lead emails in Gmail, or are added by hand);
+  // its SMS and emails are added to the lead with the same email or phone.
+  // conversations with new messages: SMS and email, manual and automated
   var since = +ctx.p.ghlSince || ctx.leadStart, after = '';
   var contacts = {};
   for (var pg = 0; pg < 30 && done; pg++) {
@@ -408,8 +394,8 @@ function syncGhl_(ctx, batch) {
     after = String(lc.lastMessageDate || '');
     if (!after) break;
   }
-  if (done) { ctx.next.ghlSince = runStart; ctx.next.ghlContactsSince = runStart; }
-  return { ok: true, count: nMsg + nNew, msg: nNew + ' new contacts, ' + nMsg + ' messages' + (done ? '' : ' (more next run)') };
+  if (done) ctx.next.ghlSince = runStart;
+  return { ok: true, count: nMsg, msg: nMsg + ' messages' + (done ? '' : ' (more next run)') };
 }
 
 function ghlMessages_(ctx, batch, convId, info, since) {
@@ -535,8 +521,8 @@ function rollup_(ctx, base, info, oldEvents, newEvents) {
       lastIn = e.at; lastInVia = e.via || (e.channel === 'ghl' ? (e.kind === 'sms' ? 'GHL SMS' : 'GHL email') : 'Gmail');
     } else if (e.dir === 'out') {
       if (!x.old) e.firstContact = !regAt && !firstIn && !lastOut && !lastAuto && !lastIn;
-      // GoHighLevel's welcome SMS/email right after a lead registers is automatic, even if GHL shows a user on it
-      if (e.channel === 'ghl' && regAt && !e.auto) { var dt = Date.parse(e.at) - Date.parse(regAt); if (dt >= -60e3 && dt <= 5 * 60e3) e.auto = true; }
+      // GoHighLevel's welcome SMS/email around the time a lead registers (-5/+10 min) is automatic, even if GHL shows a user on it
+      if (e.channel === 'ghl' && regAt && !e.auto) { var dt = Date.parse(e.at) - Date.parse(regAt); if (dt >= -5 * 60e3 && dt <= 10 * 60e3) e.auto = true; }
       if (regAt && e.at < regAt) return; // before the lead registered: history only
       if (e.auto) { lastAuto = e.at; autos++; return; }
       outs.push(e.at); lastOut = e.at; lastOutVia = e.kind === 'sms' ? 'SMS' : 'Email';

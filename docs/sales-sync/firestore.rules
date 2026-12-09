@@ -141,10 +141,10 @@ service cloud.firestore {
       allow create: if manualAdd() && (request.resource.data.email == id || request.resource.data.phoneKey == id);
       allow delete: if perf() == 'full' && resource.data.get('manual', false) == true;
       // the lead's sales rep (or a manager) sets its status: won, lost, no follow-ups needed, client asked to stop,
-      // follow-ups paused (until statusUntil, YYYY-MM-DD or ''), or open
+      // follow-ups paused (until statusUntil, YYYY-MM-DD or ''), not a lead, or open
       allow update: if (perf() == 'full' || (perf() == 'limited' && resource.data.owner == email()))
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'statusAt', 'statusBy', 'statusNote', 'statusUntil'])
-        && request.resource.data.status in ['active', 'won', 'lost', 'stopped', 'optout', 'paused']
+        && request.resource.data.status in ['active', 'won', 'lost', 'stopped', 'optout', 'paused', 'notlead']
         && request.resource.data.statusBy == email()
         && request.resource.data.get('statusNote', '') is string && request.resource.data.get('statusNote', '').size() <= 200
         && request.resource.data.get('statusUntil', '') is string && request.resource.data.get('statusUntil', '').size() <= 10;

@@ -59,7 +59,8 @@ function world() {
                  { id: 'g2', direction: 'outbound', messageType: 'TYPE_SMS', dateAdded: iso(NOW - 12 * H), source: 'app', userId: 'u1', body: 'Hi Cara' },
                  { id: 'g3', direction: 'inbound', messageType: 'TYPE_SMS', dateAdded: iso(NOW - 10 * H), body: 'yes please' },
                  { id: 'g4', direction: 'outbound', messageType: 'TYPE_CALL', dateAdded: iso(NOW - 10 * H) }],
-            v2: [{ id: 'g5', direction: 'inbound', messageType: 'TYPE_SMS', dateAdded: iso(NOW - 9 * H), body: 'Hi, did you get my request?' }],
+            v2: [{ id: 'g7', direction: 'outbound', messageType: 'TYPE_SMS', dateAdded: iso(NOW - D + 120e3), source: 'app', userId: 'u1', body: 'Thanks for your request, we will be in touch!' },
+                 { id: 'g5', direction: 'inbound', messageType: 'TYPE_SMS', dateAdded: iso(NOW - 9 * H), body: 'Hi, did you get my request?' }],
             v3: [{ id: 'g6', direction: 'inbound', messageType: 'TYPE_SMS', dateAdded: iso(NOW - 8 * H), body: 'wrong number' }] },
     people: { c2: { id: 'c2', firstName: 'Bob', lastName: 'Client', phone: '905-555-2222' }, c3: { id: 'c3', firstName: 'Dan', phone: '(647) 555-7777' } }
   };
@@ -154,10 +155,11 @@ assert.strictEqual(bob.needsReply, true);
 assert(!w.get('salesLeads/rep@vendor.com') && !w.get('salesEvents/gm_m7'), 'supplier is not a lead');
 assert(!w.get('salesLeads/deals@store.com'));
 assert(!w.get('salesLeads/+16475557777'), 'random SMS contact is not a lead');
-const cara = w.get('salesLeads/cara@shop.com');
-assert(cara && cara.source === 'GHL form' && cara.firstOutAt === iso(NOW - 12 * H) && cara.followups === 1 && cara.autoCount === 2 && cara.replies === 1 && cara.needsReply, 'cara ' + JSON.stringify(cara));
-assert.strictEqual(w.get('salesEvents/ghl_g1').auto, true);
-assert.strictEqual(w.get('salesEvents/ghl_g0').auto, true, 'GHL welcome SMS within 5 minutes of registering is automatic');
+// a new GoHighLevel contact is NOT a lead (leads come only from lead emails in Gmail, or by hand), so its messages are ignored
+assert(!w.get('salesLeads/cara@shop.com') && !w.get('salesEvents/ghl_g1') && !w.get('salesEvents/ghc_c1'), 'GHL contacts never create leads');
+// GoHighLevel's welcome SMS 2 minutes after Bob's lead email is automatic: not the rep's first response
+assert.strictEqual(w.get('salesEvents/ghl_g7').auto, true, 'GHL welcome SMS right after registering is automatic');
+assert.strictEqual(w.get('salesLeads/bob@client.ca').followups, 0);
 assert(!w.get('salesEvents/ghl_g4'), 'calls not counted');
 const ev = w.get('salesEvents/gm_m1'); assert.strictEqual(ev.mailbox, J); assert.strictEqual(ev.kind, 'form');
 const sync = w.get('settings/performance').syncs.jessica_aurorapromotions_ca;

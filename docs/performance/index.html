@@ -70,7 +70,7 @@ td small{display:block;color:var(--muted);font-size:12px}
 .late{color:var(--crit);font-weight:600}
 .ch{display:inline-block;font-size:11.5px;font-weight:600;padding:1px 7px;border-radius:999px;background:var(--surface-2);color:var(--ink-2);white-space:nowrap;margin:1px 0}
 .ch.on{background:var(--accent);color:var(--accent-ink)}
-table.leads td{vertical-align:top}table.leads td small{display:block;color:var(--muted);font-size:12px;margin-top:2px}table.leads .pill{white-space:nowrap}
+table.leads td{vertical-align:top}.nl-btn{display:block;font-size:12px;margin-top:4px;color:var(--muted)}.nl-btn:hover{color:var(--crit)}table.leads td small{display:block;color:var(--muted);font-size:12px;margin-top:2px}table.leads .pill{white-space:nowrap}
 .legend{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:6px 16px;background:var(--surface-2);border-radius:8px;padding:10px 12px;margin:0 0 12px;font-size:12.5px;color:var(--ink-2);line-height:1.45}
 .legend b{display:block;font-size:11px;letter-spacing:.05em;text-transform:uppercase;color:var(--ink)}.legend b.late{color:var(--crit)}
 .legend .hint{grid-column:1/-1;font-size:12px}
@@ -177,7 +177,14 @@ function isNotLead(key){
   key=String(key||"").toLowerCase();const dom=key.split("@")[1]||"";
   return (SET.notLeads||[]).some(x=>x===key||(dom&&(x===dom||x==="@"+dom)));
 }
-function applyNotLeads(){LEADS=RAW_LEADS.filter(l=>!isNotLead(l._id));EVENTS=RAW_EVENTS.filter(e=>!isNotLead(e.leadKey))}
+// leads marked "Not a lead" (by the rep or a manager) are kept aside: out of every list and number except Closed
+let NOT_LEADS=[];
+function applyNotLeads(){
+  const keep=RAW_LEADS.filter(l=>!isNotLead(l._id));
+  LEADS=keep.filter(l=>l.status!=="notlead");NOT_LEADS=keep.filter(l=>l.status==="notlead");
+  const hidden=new Set(NOT_LEADS.map(l=>l._id));
+  EVENTS=RAW_EVENTS.filter(e=>!isNotLead(e.leadKey)&&!hidden.has(e.leadKey));
+}
 let loaded={set:false,act:false},denied=false;
 const ui={view:"log",period:"week"};
 try{Object.assign(ui,JSON.parse(localStorage.getItem("perf-ui")||"{}"))}catch(e){}
@@ -487,8 +494,8 @@ const leadName=l=>l.name||l.email||l.phone||l._id;
 // statuses set before 9 Dec were kept in settings/performance.leadStatus and still count
 const leadStatus=l=>l.status?{s:l.status,at:l.statusAt,by:l.statusBy,note:l.statusNote,until:l.statusUntil||""}:((SET.leadStatus||{})[l._id]||{});
 const leadState=l=>leadStatus(l).s||"active";
-const STATE_LABEL={won:"Won",lost:"Lost",stopped:"No follow-ups needed",optout:"Client asked to stop",paused:"Follow-ups paused",active:"Open"};
-const STATE_HELP={won:"they ordered",lost:"went elsewhere / not buying",stopped:"no more follow-ups required",optout:"the client asked us to stop contacting them",paused:"e.g. preparing options; reminders stop until the date you pick"};
+const STATE_LABEL={won:"Won",lost:"Lost",stopped:"No follow-ups needed",optout:"Client asked to stop",paused:"Follow-ups paused",notlead:"Not a lead",active:"Open"};
+const STATE_HELP={won:"they ordered",lost:"went elsewhere / not buying",stopped:"no more follow-ups required",optout:"the client asked us to stop contacting them",paused:"e.g. preparing options; reminders stop until the date you pick",notlead:"irrelevant: spam, supplier, test, wrong number…; removed from the lists and numbers"};
 const isOpen=l=>["active","paused"].includes(leadState(l));
 const canSetStatus=l=>FULL||l.owner===me;
 const scheduleText=()=>{const d=SET.followupDays;return `Day ${d.join(", ")}, then every ${SET.followupThen} days`};
@@ -496,7 +503,7 @@ const scheduleText=()=>{const d=SET.followupDays;return `Day ${d.join(", ")}, th
 // the schedule); follow-up N is due on the Nth schedule day. Only emails/SMS sent by hand count.
 function nextStep(l){
   const st=leadState(l),ls=leadStatus(l);
-  if(["won","lost","optout"].includes(st))return {kind:"closed",label:STATE_LABEL[st]||st};
+  if(["won","lost","optout","notlead"].includes(st))return {kind:"closed",label:STATE_LABEL[st]||st};
   // a client who writes in must be answered, even when follow-up reminders are paused or not needed
   if(l.needsReply)return {kind:"reply",first:!l.firstOutAt,since:l.lastInAt,late:Math.max(0,daysBetween(l.lastInAt,new Date())),sort:new Date(l.lastInAt)-0};
   if(st==="stopped")return {kind:"closed",label:STATE_LABEL.stopped};
@@ -539,7 +546,7 @@ function channelsOf(l){
 const RESP_TARGET=()=>(+SET.responseTargetHours||24)*36e5;
 function isAutoMsg(e,regAt){
   if(e.auto)return true;
-  if(e.channel==="ghl"&&regAt){const d=new Date(e.at)-new Date(regAt);if(d>=-60e3&&d<=5*60e3)return true}
+  if(e.channel==="ghl"&&regAt){const d=new Date(e.at)-new Date(regAt);if(d>=-5*60e3&&d<=10*60e3)return true}
   return false;
 }
 function responsesOf(l){
@@ -633,7 +640,7 @@ function renderSales(){
   if(!connected()){el.innerHTML=`<div style="text-align:right;margin-bottom:12px"><button class="ap-btn ap-primary" type="button" data-addlead>+ Add lead</button></div><div class="card empty"><h3>Not connected yet</h3>Once a sales mailbox is connected (Settings → Sales mailboxes, then the <a href="../sales-sync/">Sales Sync setup</a>), every lead, reply and follow-up from Gmail and GoHighLevel shows up here automatically.</div>`;return}
   const view=["need","open","closed"].includes(ui.leads)?ui.leads:"open";
   const rows=LEADS.map(l=>({l,x:nextStep(l)}));
-  const need=rows.filter(o=>o.x.kind==="reply"||isReminder(o.x)),open=rows.filter(o=>isOpen(o.l)),closed=rows.filter(o=>!isOpen(o.l));
+  const need=rows.filter(o=>o.x.kind==="reply"||isReminder(o.x)),open=rows.filter(o=>isOpen(o.l)),closed=[...rows.filter(o=>!isOpen(o.l)),...NOT_LEADS.map(l=>({l,x:{kind:"closed",label:"Not a lead"}}))];
   const rank=o=>o.x.kind==="reply"?0:isReminder(o.x)?1:2;
   const list=(view==="need"?need:view==="closed"?closed:open).slice().sort((a,b)=>rank(a)-rank(b)||(rank(a)<2?a.x.sort-b.x.sort:String(leadDate(b.l)).localeCompare(String(leadDate(a.l)))));
   el.innerHTML=salesBlock()+`
@@ -651,9 +658,9 @@ function renderSales(){
           <td>${fr&&fr.out?`${when2(fr.out)}<small>${esc(chShort(fr.outCh)||"")}${fr.outCh?" · ":""}${fr.onTime?'<span class="good">on time</span>':'<span class="late">late</span>'} (${hours(fr.ms)})</small>`:fr?`<span class="${fr.onTime===false?"late":"hint"}">Not yet</span>`:'<span class="hint">—</span>'}</td>
           <td>${lastOutAt?`${when2(lastOutAt)}<small>${esc(chShort(lastOutCh))}${lastOutCh?" · ":""}${plural(+l.followups||0,"message")} sent</small>`:'<span class="hint">None</span>'}</td>
           <td>${l.replies?`<b class="good">Yes</b> ${when2(l.lastReplyAt)}<small>${esc(chShort(c.lastIn)||"")}</small>`:'<span class="hint">No</span>'}</td>
-          <td>${statusCell(l)}</td></tr>`}).join("")}</tbody></table></div>`
+          <td>${statusCell(l)}${canSetStatus(l)&&l.status!=="notlead"?`<button class="ap-link nl-btn" data-notlead="${esc(l._id)}" title="Spam, supplier, test, wrong number…">Not a lead</button>`:""}</td></tr>`}).join("")}</tbody></table></div>`
         :`<div class="empty" style="padding:18px 0">${view==="need"?"Nothing needs action. 🎉":view==="closed"?"No closed leads yet.":"No open leads."}</div>`}
-        <p class="hint" style="margin:10px 0 0">Times are Toronto time (EST). Click a lead for the full conversation and to mark it won, lost or paused. "Follow-up due" is an optional reminder; the rep's reply time is what's measured (on time = within ${RESP_TARGET()/36e5} h). GoHighLevel's automatic messages don't count as the rep's.</p></div></section>`;
+        <p class="hint" style="margin:10px 0 0">Leads come only from lead emails in Gmail ("New lead from Meta / Google / …") or <b>+ Add lead</b>; GoHighLevel adds its SMS and emails to those leads. Irrelevant? Click <b>Not a lead</b> (undo it under Closed). Times are Toronto time (EST). Click a lead for the full conversation and to mark it won, lost or paused. "Follow-up due" is an optional reminder; the rep's reply time is what's measured (on time = within ${RESP_TARGET()/36e5} h). GoHighLevel's automatic messages don't count as the rep's.</p></div></section>`;
 }
 // a short summary of the conversation so far (the AI one from the helper when it's switched on)
 function autoSummary(l,ev){
@@ -672,7 +679,7 @@ function autoSummary(l,ev){
   return s.filter(Boolean).join(" ");
 }
 async function openLead(id){
-  const l=LEADS.find(x=>x._id===id);if(!l)return;
+  const l=LEADS.find(x=>x._id===id)||NOT_LEADS.find(x=>x._id===id);if(!l)return;
   const dom=(String(l._id).split("@")[1]||"").toLowerCase(),x=nextStep(l),st=leadState(l);
   const w=l.firstOutAt&&leadDate(l)?new Date(l.firstOutAt)-new Date(leadDate(l)):null;
   const f=(k,v)=>`<label class="ap-field"><span>${k}</span><div class="ro">${v}</div></label>`;
@@ -698,7 +705,7 @@ async function openLead(id){
       const cur=`<p style="margin:0 0 8px"><span class="pill ${st==="won"?"good":st==="active"?"info":""}">${esc(STATE_LABEL[st]||st)}</span>${st==="paused"&&ls.until?` <b>until ${shortD(ls.until+"T12:00")}</b>`:""}${st!=="active"&&ls.at?` <span class="hint">${shortD(ls.at)}${ls.by?` by ${esc(nameOf(ls.by))}`:""}</span>`:""}${ls.note?`<br><span class="hint">“${esc(ls.note)}”</span>`:""}</p>`;
       if(!canSetStatus(l))return cur+`<p class="hint" style="margin:0">${esc(nameOf(l.owner)||"The sales rep")} or a manager can change this.</p>`;
       const tmr=new Date();tmr.setDate(tmr.getDate()+7);
-      return cur+`<div style="display:flex;gap:8px;flex-wrap:wrap">${["won","lost","stopped","optout"].filter(k=>k!==st).map(k=>`<button class="ap-btn ap-small" data-st="${k}" title="${esc(STATE_HELP[k])}">${k==="won"?"Won 🎉":esc(STATE_LABEL[k])}</button>`).join("")}
+      return cur+`<div style="display:flex;gap:8px;flex-wrap:wrap">${["won","lost","stopped","optout","notlead"].filter(k=>k!==st).map(k=>`<button class="ap-btn ap-small" data-st="${k}" title="${esc(STATE_HELP[k])}">${k==="won"?"Won 🎉":esc(STATE_LABEL[k])}</button>`).join("")}
         ${st!=="active"?'<button class="ap-btn ap-small ap-primary" data-st="active">Reopen</button>':""}</div>
         <div style="display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap;margin-top:10px"><label class="ap-field" style="flex:0 0 180px"><span>Pause follow-up reminders until</span><input type="date" id="st-until" min="${TODAY}" value="${esc(st==="paused"&&ls.until?ls.until:dayKey(tmr))}"></label>
           <button class="ap-btn ap-small" data-st="paused" title="${esc(STATE_HELP.paused)}">${st==="paused"?"Change pause":"Pause follow-ups"}</button></div>
@@ -737,6 +744,12 @@ async function openLead(id){
     if($("#lead-tl"))$("#lead-tl").innerHTML=ev.map(e=>`<div><span class="t">${fmtDT(e.at)}</span><span><b>${label(e)}</b> <small class="hint">via ${via(e)}</small>${e.subject&&e.kind!=="form"?`<br>${esc(e.subject)}`:""}${e.snippet?`<br><small class="hint">“${esc(e.snippet)}”</small>`:""}</span></div>`).join("")||'<div class="hint">No messages recorded.</div>';
     if(!l.summary&&$("#lead-sum"))$("#lead-sum").textContent=autoSummary(l,ev);
   }catch(e){const t=$("#lead-tl");if(t)t.innerHTML='<div class="hint">Couldn\'t load the conversation.</div>';if(!l.summary&&$("#lead-sum"))$("#lead-sum").textContent=autoSummary(l,[])}
+}
+
+async function markNotLead(id){
+  try{await db.collection("salesLeads").doc(id).update({status:"notlead",statusAt:new Date().toISOString(),statusBy:me,statusNote:"",statusUntil:""});
+    APP.toast("Marked as not a lead. Undo: Closed → open it → Reopen")}
+  catch(e){APP.toast(e&&e.code==="permission-denied"?"Couldn't change it: the database rules need updating (Sales Sync setup page).":err(e))}
 }
 
 // ----- adding a lead by hand (anyone with Team Performance access) -----
@@ -813,9 +826,9 @@ function renderSettings(){
         <button class="ap-btn ap-small" type="button" id="s-mbadd" style="margin-top:8px">+ Add mailbox</button>
         <label class="ap-field" style="margin-top:14px"><span>Response target in hours (first response and replies)</span><input id="s-resp" type="number" min="0" step="0.5" value="${esc(draft.responseTargetHours)}" placeholder="24"></label></div>
       <div><label class="ap-field"><span>Lead emails: subject contains (one per line)</span><textarea id="s-subjects" rows="3" placeholder="New lead from">${esc(draft.leadSubjects.join("\n"))}</textarea></label>
-        <p class="hint" style="margin:4px 0 8px">An email whose subject contains one of these (e.g. "New lead from Meta!") is a new lead: the name, email and phone are read from the email, and the words after it ("Meta") become the source. New GoHighLevel contacts are leads too.</p>
+        <p class="hint" style="margin:4px 0 8px">An email whose subject contains one of these (e.g. "New lead from Meta!") is a new lead: the name, email and phone are read from the email, and the words after it ("Meta") become the source. GoHighLevel never creates a lead; its SMS and emails are added to the lead with the same email or phone.</p>
         <span class="lbl">Who counts as a lead</span>
-        <label style="display:flex;gap:8px;align-items:flex-start;margin:6px 0"><input type="radio" name="s-mode" value="subjects"${draft.leadMode!=="all"?" checked":""}><span>Only lead emails and GoHighLevel contacts <span class="hint">(recommended: suppliers and other mail are ignored)</span></span></label>
+        <label style="display:flex;gap:8px;align-items:flex-start;margin:6px 0"><input type="radio" name="s-mode" value="subjects"${draft.leadMode!=="all"?" checked":""}><span>Only lead emails (and leads added by hand) <span class="hint">(recommended: suppliers, phone numbers and other mail are ignored)</span></span></label>
         <label style="display:flex;gap:8px;align-items:flex-start;margin:6px 0"><input type="radio" name="s-mode" value="all"${draft.leadMode==="all"?" checked":""}><span>Also anyone new who emails the mailbox</span></label>
         <p class="hint" style="margin:4px 0 0">Changing these rebuilds the sales data from the last 30 days on the next sync.</p></div>
       <div><span class="lbl">Follow-up schedule</span><p class="hint" style="margin:2px 0 8px">Days on which a follow-up is due. Day 1 is the day the lead registered; a reply from the client restarts the schedule.</p>
@@ -915,6 +928,7 @@ document.querySelector("main").addEventListener("click",e=>{
   const en=e.target.closest("[data-entry]");if(en){openEntry(en.dataset.entry);return}
   const p=e.target.closest("[data-person]");if(p){openPerson(p.dataset.person);return}
   const al=e.target.closest("[data-addlead]");if(al){openAddLead();return}
+  const nl=e.target.closest("[data-notlead]");if(nl){markNotLead(nl.dataset.notlead);return}
   const lv=e.target.closest("[data-leads]");if(lv){ui.leads=lv.dataset.leads;saveUi();render();return}
   const l=e.target.closest("[data-lead]");if(l)openLead(l.dataset.lead);
 });
