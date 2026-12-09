@@ -26,7 +26,7 @@ var CFG = {
   maxRunMs: 4.5 * 60 * 1000,
   ghl: 'https://services.leadconnectorhq.com',
   ghlVersion: '2021-07-28',
-  leadSubjects: ['New lead from'],
+  leadSubjects: ['New lead'],
   aiModel: 'claude-opus-5-5',
   aiPerRun: 20
 };
@@ -48,6 +48,28 @@ function setup() {
   log_('AI summaries: ' + (ctx.aiKey ? 'on ✓' : 'off (add ANTHROPIC_KEY to turn on; a simple summary is shown instead)'));
   var r = syncNow();
   log_(r.ok ? 'All set ✓  ' + r.summary : 'Finished with a problem: ' + r.summary);
+}
+
+/** Lists the last 30 days of emails that look like lead notifications, and what the helper does with each.
+ *  Choose "checkLeadEmails" above and click Run, then look at the Execution log. Changes nothing. */
+function checkLeadEmails() {
+  var ctx = context_(), mine = {}; mine[ctx.mailbox] = 1;
+  GmailApp.getAliases().forEach(function (a) { mine[lc_(a)] = 1; });
+  log_('Mailbox: ' + ctx.mailbox + ' · lead phrases: ' + ctx.subjects.join(' | ') + ' · mode: ' + ctx.mode);
+  var q = 'newer_than:30d -in:chats -in:trash (' + ctx.subjects.concat(['lead']).map(function (k) { return 'subject:"' + k.replace(/"/g, '') + '"'; }).join(' OR ') + ')';
+  var threads = GmailApp.search(q, 0, 100), n = 0;
+  threads.forEach(function (th) {
+    th.getMessages().forEach(function (m) {
+      if (Date.now() - m.getDate() > 30 * 864e5) return;
+      var subject = String(m.getSubject() || ''), src = leadSource_(ctx, subject), line = Utilities.formatDate(m.getDate(), 'America/Toronto', 'EEE MMM d, h:mm a') + ' · "' + subject.slice(0, 70) + '" from ' + addr_(m.getFrom()).email;
+      if (src === null) { log_('  skipped (subject has no lead phrase): ' + line); return; }
+      var c = parseLead_(ctx, mine, m.getPlainBody(), m.getReplyTo()), key = c.email || phoneKey_(c.phone);
+      var saved = key ? !!fsGetMany_(['salesLeads/' + key])['salesLeads/' + key] : false;
+      log_((saved ? '  ✓ lead ' : '  ✗ NOT in dashboard yet ') + line + ' → source "' + src + '", name "' + (c.name || '?') + '", email "' + (c.email || '?') + '", phone "' + (c.phone || '?') + '"' + (ignoredKey_(ctx, key || '') ? ' (on the Not leads list)' : ''));
+      n++;
+    });
+  });
+  log_(n ? n + ' lead emails found. ✗ lines are added on the next sync (or tell us the subject/format if they stay ✗).' : 'No lead emails found in this mailbox in the last 30 days. Are the lead notifications sent to a different address?');
 }
 
 /** Stops the automatic checks. Run setup again to restart. */
@@ -90,6 +112,8 @@ function syncNow() {
     status.gmail = res.gmail; status.ghl = res.ghl; status.saved = saved;
     status.ok = res.gmail.ok && res.ghl.ok && saved.ok;
     if (rebuilt && rebuilt.msg) status.rebuilt = rebuilt.msg;
+    status.leadEmails = ctx.diag;
+    if (ctx.diag.found) res.gmail.msg += ' · ' + ctx.diag.found + ' lead emails' + (ctx.diag.unreadable ? ' (' + ctx.diag.unreadable + ' without email/phone)' : '');
     try { fsCommit_([{ update: { name: docName_('settings/performance'), fields: { syncs: toFs_(obj_(ctx.syncKey, status)) } }, updateMask: { fieldPaths: ['syncs.' + ctx.syncKey] } }]); } catch (e) { log_('Could not save status: ' + e.message); }
     var summary = 'Gmail: ' + res.gmail.msg + ' · GoHighLevel: ' + res.ghl.msg + ' · Saved: ' + saved.msg;
     log_(summary);
@@ -104,14 +128,16 @@ function context_() {
   var boxes = Array.isArray(s.salesMailboxes) ? s.salesMailboxes : [];
   var mine = boxes.filter(function (b) { return lc_(b && b.email) === mailbox; })[0];
   var listed = !!mine || lc_(s.salesMailbox) === mailbox;
-  var subjects = (Array.isArray(s.leadSubjects) && s.leadSubjects.length ? s.leadSubjects : CFG.leadSubjects).map(function (x) { return String(x).trim(); }).filter(String);
+  var subjects = (Array.isArray(s.leadSubjects) && s.leadSubjects.length ? s.leadSubjects : []).map(function (x) { return String(x).trim(); }).filter(String);
+  // "New lead" is always one of the phrases ("New lead from Meta!", "You have a new lead", "New Lead – Google Ads")
+  CFG.leadSubjects.forEach(function (k) { if (!subjects.some(function (x) { return lc_(x) === lc_(k); })) subjects.push(k); });
   var mode = s.leadMode === 'all' ? 'all' : 'subjects';
   if (!p.leadStart) { p.leadStart = String(Date.now() - CFG.backfillDays * 864e5); props.setProperty('leadStart', p.leadStart); }
   return {
     props: props, p: p, mailbox: mailbox, owner: lc_((mine && mine.person) || mailbox), listed: listed,
     domain: mailbox.split('@')[1], syncKey: mailbox.replace(/[^a-z0-9]/g, '_'),
-    started: Date.now(), leadStart: +p.leadStart, next: {},
-    subjects: subjects, mode: mode, leadSig: 'v3|' + mode + '|' + subjects.map(lc_).sort().join('|'),
+    started: Date.now(), leadStart: +p.leadStart, next: {}, diag: { found: 0, unreadable: 0, recent: [] },
+    subjects: subjects, mode: mode, leadSig: 'v4|' + mode + '|' + subjects.map(lc_).sort().join('|'),
     ghlKey: (p.GHL_KEY || '').trim(), ghlLocation: (p.GHL_LOCATION_ID || '').trim(), aiKey: (p.ANTHROPIC_KEY || '').trim(), aiLeft: CFG.aiPerRun,
     ignore: (p.IGNORE || '').split(/[\s,;]+/).concat(Array.isArray(s.notLeads) ? s.notLeads : []).map(lc_).filter(String)
   };
@@ -200,7 +226,7 @@ function syncGmail_(ctx, batch) {
   while (done && from < runStart) {
     var to = Math.min(runStart, from + 3 * 864e5);
     var q = 'after:' + Math.floor(from / 1000 - 3600) + ' before:' + Math.ceil(to / 1000 + 60) +
-      ' -in:chats -in:spam -in:trash -in:drafts -category:social -category:forums';
+      ' -in:chats -in:spam -in:trash -in:drafts' + (ctx.mode === 'all' ? ' -category:social -category:forums' : '');
     for (var start = 0; done; start += 100) {
       var threads = GmailApp.search(q, start, 100);
       for (var i = 0; i < threads.length; i++) {
@@ -226,7 +252,7 @@ function leadSource_(ctx, subject) {
   for (var i = 0; i < ctx.subjects.length; i++) {
     var k = ctx.subjects[i], at = s.toLowerCase().indexOf(k.toLowerCase());
     if (at < 0) continue;
-    var rest = s.slice(at + k.length).replace(/^[\s:–—-]+/, '').replace(/[\s!.?]+$/, '');
+    var rest = s.slice(at + k.length).replace(/^[\s:–—-]+/, '').replace(/^(from|via|on|through|by)\s+/i, '').replace(/[\s!.?]+$/, '');
     return (rest || k).slice(0, 60);
   }
   return null;
@@ -239,9 +265,12 @@ function gmailMessage_(ctx, batch, mine, m, threadStart) {
   var src = leadSource_(ctx, subject);
   if (src !== null) {
     var lead = parseLead_(ctx, mine, m.getPlainBody(), m.getReplyTo());
-    if (!lead) return false;
     lead.source = src;
-    addEvent_(batch, ext_(base, { id: 'gm_' + m.getId(), key: lead.email || phoneKey_(lead.phone), dir: 'in', kind: 'form', via: src, details: lead.details, creates: true }), lead);
+    var key = lead.email || phoneKey_(lead.phone);
+    ctx.diag.found++;
+    if (!key) { ctx.diag.unreadable++; key = 'gmail-' + m.getId(); lead.name = lead.name || 'Lead (details not found in the email)'; }
+    if (ctx.diag.recent.length < 8) ctx.diag.recent.push(at.slice(0, 16) + ' · ' + subject.slice(0, 60) + (lead.email || lead.phone ? '' : ' · no email/phone found'));
+    addEvent_(batch, ext_(base, { id: 'gm_' + m.getId(), key: key, dir: 'in', kind: 'form', via: src, details: lead.details, creates: true }), lead);
     return true;
   }
   // 2) sent from this mailbox: a follow-up to the (first outside) recipient
@@ -283,7 +312,8 @@ function automated_(email, m) {
 /** "Any new sender" mode only: a website form notification found by its subject. */
 function formLead_(ctx, mine, m) {
   if (!/form|enquir|inquir|quote|contact|submission|request|lead|message from/i.test(String(m.getSubject() || ''))) return null;
-  return parseLead_(ctx, mine, m.getPlainBody(), m.getReplyTo());
+  var c = parseLead_(ctx, mine, m.getPlainBody(), m.getReplyTo());
+  return (c.email || phoneKey_(c.phone)) ? c : null;
 }
 
 var LABELS = {
@@ -328,7 +358,7 @@ function parseLead_(ctx, mine, body, replyTo) {
   }
   if (!c.phone) { var ph = body.match(/(?:phone|tel|mobile|cell)[^\n\d+(]{0,20}([+(\d][\d\s().-]{6,})/i); if (ph) c.phone = ph[1].trim(); }
   c.details = (extra.length ? extra.join('\n') : body.replace(/\n{3,}/g, '\n\n').trim()).slice(0, 1200);
-  return (c.email || phoneKey_(c.phone)) ? c : null;
+  return c;
 }
 function isLabel_(s) { for (var k in LABELS) if (LABELS[k].test(s)) return true; return /^(message|comments?|details|notes|product|products|quantity|budget|event date|in-?hands date|what .{0,30}\?)$/i.test(s); }
 

@@ -33,6 +33,9 @@ function world() {
     [msg(NOW - 2 * D, 'Supplier <rep@vendor.com>', J, 'Your order shipped', 'Tracking 123'),
      msg(NOW - 2 * D + H, 'Jessica <' + J + '>', 'rep@vendor.com', 'Re: Your order shipped', 'Thanks')],
     [msg(NOW - D, 'Deals <deals@store.com>', J, 'Sale!', '', { headers: { 'List-Unsubscribe': '<x>' } })],
+    // other lead-email wordings; one whose details can't be read is still a lead
+    [msg(NOW - 2 * D, 'Facebook <notification@facebookmail.com>', J, 'You have a new lead!', 'Someone filled in your form. Open Meta Business Suite to see it.')],
+    [msg(NOW - 6 * H, 'Google Ads <ads-noreply@google.com>', J, 'New Lead – Google Ads', 'Full name: Gina Green\nEmail: gina@green.io\nPhone number: 647-555-0303')],
     // a lead added by hand on NOW-5D: an older email is history, the later follow-up and reply count
     [msg(NOW - 10 * D, 'Zoe <zoe@z.com>', J, 'Catalogue?', 'Do you have a catalogue?'),
      msg(NOW - 4 * D, 'Jessica <' + J + '>', 'zoe@z.com', 'Re: Catalogue?', 'Here it is, Zoe.'),
@@ -118,7 +121,7 @@ function world() {
     LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock: () => {} }) },
     ScriptApp: { getOAuthToken: () => 'tok', getProjectTriggers: () => triggers, deleteTrigger: () => {}, newTrigger: () => ({ timeBased: () => ({ everyMinutes: () => ({ create: () => triggers.push(1) }) }) }) },
     Session: { getEffectiveUser: () => ({ getEmail: () => 'Jessica@aurorapromotions.ca' }) },
-    Utilities: { sleep: () => {} },
+    Utilities: { sleep: () => {}, formatDate: d => new Date(d).toISOString() },
     Date: class extends Date { constructor(...a) { a.length ? super(...a) : super(NOW); } static now() { return NOW; } }
   };
   Object.assign(props, { GHL_KEY: 'test-key', GHL_LOCATION_ID: 'loc1', ANTHROPIC_KEY: 'sk-test' });
@@ -179,6 +182,18 @@ assert.deepStrictEqual(zoe.backfillDone, [J]);
 assert(w.get('salesEvents/gm_m10'), 'the older email is kept as history in the conversation');
 // a rep marks Bob as won in the dashboard; later syncs and a rebuild keep it
 w.db['salesLeads/bob@client.ca'].status = { stringValue: 'won' }; w.db['salesLeads/bob@client.ca'].statusBy = { stringValue: J };
+// other lead-email wordings
+const gina = w.get('salesLeads/gina@green.io');
+assert(gina && gina.source === 'Google Ads' && gina.name === 'Gina Green' && gina.phone === '647-555-0303', 'gina ' + JSON.stringify(gina));
+const unread = Object.keys(w.db).filter(k => k.startsWith('salesLeads/gmail-'));
+assert.strictEqual(unread.length, 1, 'a lead email without contact details is still a lead');
+assert.strictEqual(w.get(unread[0]).source, 'New lead');
+const st0 = w.get('settings/performance').syncs.jessica_aurorapromotions_ca;
+assert(st0.leadEmails.found >= 4 && st0.leadEmails.unreadable === 1, JSON.stringify(st0.leadEmails));
+// the check you can run in the script
+const logs = []; w.sandbox.console.log = x => logs.push(x); w.sandbox.checkLeadEmails(); w.sandbox.console.log = () => {};
+assert(logs.some(l => l.includes('✓ lead') && l.includes('gina@green.io')), logs.join('\n'));
+assert(logs.some(l => l.includes('lead emails found')), logs.join('\n'));
 // a second, overlapping run must not double count
 const nEv = w.count('salesEvents/'), nLead = w.count('salesLeads/');
 w.props.gmailSince = String(NOW - 4 * D); w.props.ghlSince = String(NOW - 4 * D); w.props.ghlContactsSince = String(NOW - 4 * D);

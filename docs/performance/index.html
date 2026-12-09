@@ -159,7 +159,7 @@ const TODAY=dayKey(new Date());
 const DEF={
   salesMailbox:"jessica@aurorapromotions.ca",
   responseTargetHours:"",
-  leadSubjects:["New lead from"],leadMode:"subjects",
+  leadSubjects:["New lead"],leadMode:"subjects",
   followupDays:[1,2,3,5,7,9,11,13,15,17,19,21,28,35,42,49,56,70,84],followupThen:30,
   departments:[
     {id:"sales",name:"Sales",types:["Call","Email follow-up","SMS","Quote sent","Meeting","Order won","Other"],platforms:[]},
@@ -605,7 +605,7 @@ function syncLine(){
   const part=(n,x)=>!x||x.off?"":x.ok?`${n} ✓`:`<span class="late">${n}: problem</span>`;
   const rows=list.map(y=>{const ago=Date.now()-new Date(y.at),late=ago>2*36e5;
     const prob=[y.gmail,y.ghl,y.saved].filter(x=>x&&!x.ok).map(x=>esc(x.msg||"")).join(" · ");
-    return `<b>${esc(y.mailbox||"")}</b>: checked <b class="${late?"late":""}">${hours(ago)} ago</b> · ${[part("Gmail",y.gmail),part("GoHighLevel",y.ghl)].filter(String).join(" · ")}${late?' · <span class="late">should run every 15 minutes (Handbook → Sales Sync)</span>':""}${FULL&&prob?` <small>(${prob})</small>`:""}`});
+    return `<b>${esc(y.mailbox||"")}</b>: checked <b class="${late?"late":""}">${hours(ago)} ago</b> · ${[part("Gmail",y.gmail),part("GoHighLevel",y.ghl)].filter(String).join(" · ")}${FULL&&y.gmail&&y.gmail.msg?` <small>(${esc(y.gmail.msg)})</small>`:""}${late?' · <span class="late">should run every 15 minutes (Handbook → Sales Sync)</span>':""}${FULL&&prob?` <small>(${prob})</small>`:""}`});
   if(FULL)SET.salesMailboxes.filter(b=>!seen.has(b.email)).forEach(b=>rows.push(`<b>${esc(b.email)}</b>: <span class="late">not connected yet</span> · <a href="../sales-sync/">set it up</a>`));
   return rows.length?`<p class="hint" style="margin:0 0 12px;line-height:1.7">${rows.join("<br>")}</p>`:"";
 }
