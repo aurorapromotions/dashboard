@@ -68,6 +68,9 @@ td small{display:block;color:var(--muted);font-size:12px}
 .pill.crit{background:var(--crit-soft);color:var(--crit)}
 .pill.info{background:var(--info-soft);color:var(--info-ink)}
 .late{color:var(--crit);font-weight:600}
+.legend{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:6px 16px;background:var(--surface-2);border-radius:8px;padding:10px 12px;margin:0 0 12px;font-size:12.5px;color:var(--ink-2);line-height:1.45}
+.legend b{display:block;font-size:11px;letter-spacing:.05em;text-transform:uppercase;color:var(--ink)}.legend b.late{color:var(--crit)}
+.legend .hint{grid-column:1/-1;font-size:12px}
 .av{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:50%;font-size:11px;font-weight:700;color:#fff;flex:none}
 .who{display:inline-flex;align-items:center;gap:8px;white-space:nowrap}
 .entry{display:flex;gap:12px;align-items:flex-start;padding:10px 4px;border-bottom:1px solid var(--line)}
@@ -511,7 +514,11 @@ function renderSales(){
   el.innerHTML=salesBlock()+`
     <div class="grid">
       <section class="card c8"><div class="card-h"><h2>To do today</h2><span class="hint">Replies owed and follow-ups due on the schedule</span></div>
-        <div class="card-b">${s.due.length?`<div class="tw"><table><thead><tr><th>Lead</th><th>What's needed</th><th>When</th><th>Last email sent</th><th>Client replied</th></tr></thead><tbody>${s.due.map(o=>`<tr class="click" data-lead="${esc(o.l._id)}">
+        <div class="card-b"><div class="legend" role="note" aria-label="What the labels mean">
+          <span><b>Waiting</b> The client wrote last (new lead or a reply) and hasn't been answered. Shows how long. Answer these first.</span>
+          <span><b class="late">Overdue</b> We wrote last, the client hasn't replied, and the scheduled follow-up date has passed. Shows how many days late.</span>
+          <span><b>Today</b> A follow-up is due today.</span>
+          <span class="hint">Each one clears as soon as an email or SMS is sent. Won, lost or stopped leads leave the list.</span></div>${s.due.length?`<div class="tw"><table><thead><tr><th>Lead</th><th>What's needed</th><th>When</th><th>Last email sent</th><th>Client replied</th></tr></thead><tbody>${s.due.map(o=>`<tr class="click" data-lead="${esc(o.l._id)}">
           <td><b>${esc(leadName(o.l))}</b><small>${esc(o.l.source||o.l.company||o.l.email||"")}</small></td><td>${esc(what(o))}</td><td class="nowrap">${when(o)}</td>
           <td class="nowrap">${o.l.lastOutAt?fmtDT(o.l.lastOutAt):"Not yet"}</td><td class="nowrap">${o.l.replies?`Yes · ${shortD(o.l.lastReplyAt)}`:"Not yet"}</td></tr>`).join("")}</tbody></table></div>`
           :'<div class="empty" style="padding:18px 0">Nothing due. Every lead has been answered and followed up. 🎉</div>'}</div></section>
