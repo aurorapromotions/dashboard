@@ -221,12 +221,21 @@ function syncGmail_(ctx, batch) {
   var since = +ctx.p.gmailSince || ctx.leadStart, runStart = Date.now();
   var mine = {}; mine[ctx.mailbox] = 1;
   GmailApp.getAliases().forEach(function (a) { mine[lc_(a)] = 1; });
-  var n = 0, done = true, from = since;
-  // work forward in 3-day windows, so a big first run can finish over a few runs without losing its place
+  var n = 0, done = true, from = since, skip = ' -in:chats -in:spam -in:trash -in:drafts' + (ctx.mode === 'all' ? ' -category:social -category:forums' : '');
+  // still catching up on older mail (first run, or a rebuild)? Read the last 2 days first, so new leads show up now
+  var behind = since < runStart - 864e5;
+  if (behind) {
+    var recentFrom = runStart - 2 * 864e5;
+    GmailApp.search('after:' + Math.floor(recentFrom / 1000) + skip, 0, 200).forEach(function (th) {
+      if (outOfTime_(ctx)) return;
+      var msgs = th.getMessages(), threadStart = msgs[0].getDate().getTime();
+      msgs.forEach(function (m) { if (m.getDate().getTime() >= recentFrom && !m.isDraft() && gmailMessage_(ctx, batch, mine, m, threadStart)) n++; });
+    });
+  }
+  // then work forward in 3-day windows, so a big first run can finish over a few runs without losing its place
   while (done && from < runStart) {
     var to = Math.min(runStart, from + 3 * 864e5);
-    var q = 'after:' + Math.floor(from / 1000 - 3600) + ' before:' + Math.ceil(to / 1000 + 60) +
-      ' -in:chats -in:spam -in:trash -in:drafts' + (ctx.mode === 'all' ? ' -category:social -category:forums' : '');
+    var q = 'after:' + Math.floor(from / 1000 - 3600) + ' before:' + Math.ceil(to / 1000 + 60) + skip;
     for (var start = 0; done; start += 100) {
       var threads = GmailApp.search(q, start, 100);
       for (var i = 0; i < threads.length; i++) {
@@ -242,7 +251,8 @@ function syncGmail_(ctx, batch) {
     }
     if (done) { ctx.next.gmailSince = to; from = to; }
   }
-  return { ok: true, count: n, msg: n + ' emails' + (done ? '' : ' (more next run)') };
+  var upTo = done ? runStart : (+ctx.next.gmailSince || since);
+  return { ok: true, count: n, msg: n + ' emails' + (done ? '' : ' (catching up: older mail read up to ' + Utilities.formatDate(new Date(upTo), 'America/Toronto', 'MMM d') + '; the last 2 days are already in)') };
 }
 
 /** "New lead from Meta!" → "Meta". Returns null when the subject isn't a lead email. */

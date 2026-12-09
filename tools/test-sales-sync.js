@@ -182,6 +182,15 @@ assert.deepStrictEqual(zoe.backfillDone, [J]);
 assert(w.get('salesEvents/gm_m10'), 'the older email is kept as history in the conversation');
 // a rep marks Bob as won in the dashboard; later syncs and a rebuild keep it
 w.db['salesLeads/bob@client.ca'].status = { stringValue: 'won' }; w.db['salesLeads/bob@client.ca'].statusBy = { stringValue: J };
+// catching up: with the cursor 20 days back and no time left for the old windows, the last 2 days are still read
+{ const w2 = world(); w2.sandbox.setup(); w2.props.gmailSince = String(NOW - 20 * D); delete w2.db['salesLeads/gina@green.io'];
+  Object.keys(w2.db).filter(k => k.startsWith('salesEvents/') && w2.db[k].leadKey.stringValue === 'gina@green.io').forEach(k => delete w2.db[k]);
+  // time runs out as soon as the older-mail windows start (a busy inbox)
+  const S = w2.sandbox.Date, real = S.now, G = w2.sandbox.GmailApp, search = G.search; let late = false;
+  S.now = () => NOW + (late ? 10 * 60e3 : 0); G.search = (q, a, b) => { if (q.includes('before:')) late = true; return search(q, a, b); };
+  w2.sandbox.syncNow(); S.now = real; G.search = search;
+  assert(w2.get('salesLeads/gina@green.io'), 'newest lead (6 h ago) is added even while catching up');
+  assert(/catching up/.test(w2.get('settings/performance').syncs.jessica_aurorapromotions_ca.gmail.msg), 'status says it is catching up'); }
 // other lead-email wordings
 const gina = w.get('salesLeads/gina@green.io');
 assert(gina && gina.source === 'Google Ads' && gina.name === 'Gina Green' && gina.phone === '647-555-0303', 'gina ' + JSON.stringify(gina));
