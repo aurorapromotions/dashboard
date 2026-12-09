@@ -46,6 +46,8 @@ function world() {
     // other lead-email wordings; one whose details can't be read is still a lead
     [msg(NOW - 2 * D, 'Facebook <notification@facebookmail.com>', J, 'You have a new lead!', 'Someone filled in your form. Open Meta Business Suite to see it.')],
     [msg(NOW - 6 * H, 'Google Ads <ads-noreply@google.com>', J, 'New Lead – Google Ads', 'Full name: Gina Green\nEmail: gina@green.io\nPhone number: 647-555-0303')],
+    // Jessica emails two people; the lead is the second one
+    [msg(NOW - 5 * H, 'Jessica <' + J + '>', 'Sam Boss <sam@boss.com>, Gina Green <gina@green.io>', 'Your quote', 'Hi both, quote attached.')],
     // a lead added by hand on NOW-5D: an older email is history, the later follow-up and reply count
     [msg(NOW - 10 * D, 'Zoe <zoe@z.com>', J, 'Catalogue?', 'Do you have a catalogue?'),
      msg(NOW - 4 * D, 'Jessica <' + J + '>', 'zoe@z.com', 'Re: Catalogue?', 'Here it is, Zoe.'),
@@ -66,7 +68,8 @@ function world() {
     contacts: [{ id: 'c1', contactName: 'Cara Form', email: 'cara@shop.com', phone: '+14165550000', source: 'Website quote form', dateAdded: iso(NOW - 20 * H) }],
     convs: [{ id: 'v1', contactId: 'c1', fullName: 'Cara Form', email: 'cara@shop.com', lastMessageDate: NOW - 10 * H },
             { id: 'v2', contactId: 'c2', fullName: 'Bob Client', lastMessageDate: NOW - 9 * H },
-            { id: 'v3', contactId: 'c3', fullName: 'Dan Random', lastMessageDate: NOW - 8 * H }],
+            { id: 'v3', contactId: 'c3', fullName: 'Dan Random', lastMessageDate: NOW - 8 * H },
+            { id: 'v4', contactId: 'c4', fullName: 'Daniel G', email: 'dan.work@gmc.ca', phone: '+1 709-632-6505', lastMessageDate: NOW - 2 * H }],
     msgs: { v1: [{ id: 'g1', direction: 'outbound', messageType: 'TYPE_EMAIL', dateAdded: iso(NOW - 19 * H), source: 'workflow', meta: { email: { subject: 'Thanks!' } } },
                  { id: 'g0', direction: 'outbound', messageType: 'TYPE_SMS', dateAdded: iso(NOW - 20 * H + 120e3), source: 'app', userId: 'u1', body: 'Thanks for your request!' },
                  { id: 'g2', direction: 'outbound', messageType: 'TYPE_SMS', dateAdded: iso(NOW - 12 * H), source: 'app', userId: 'u1', body: 'Hi Cara' },
@@ -74,6 +77,8 @@ function world() {
                  { id: 'g4', direction: 'outbound', messageType: 'TYPE_CALL', dateAdded: iso(NOW - 10 * H) }],
             v2: [{ id: 'g7', direction: 'outbound', messageType: 'TYPE_SMS', dateAdded: iso(NOW - D + 120e3), source: 'app', userId: 'u1', body: 'Thanks for your request, we will be in touch!' },
                  { id: 'g5', direction: 'inbound', messageType: 'TYPE_SMS', dateAdded: iso(NOW - 9 * H), body: 'Hi, did you get my request?' }],
+            v4: [{ id: 'g8', direction: 'outbound', messageType: 'TYPE_SMS', dateAdded: iso(NOW - 2.5 * H), source: 'app', userId: 'u1', body: 'Hi Daniel, Jessica here' },
+                 { id: 'g9', direction: 'inbound', messageType: 'TYPE_SMS', dateAdded: iso(NOW - 2 * H), body: 'Hi! Yes, 40 hoodies' }],
             v3: [{ id: 'g6', direction: 'inbound', messageType: 'TYPE_SMS', dateAdded: iso(NOW - 8 * H), body: 'wrong number' }] },
     people: { c2: { id: 'c2', firstName: 'Bob', lastName: 'Client', phone: '905-555-2222' }, c3: { id: 'c3', firstName: 'Dan', phone: '(647) 555-7777' } }
   };
@@ -206,6 +211,12 @@ const dan = w.get('salesLeads/danielgillard20@outlook.com');
 assert(dan && dan.name === 'Daniel Gillard' && dan.phone === '(709) 632-6505' && dan.company === 'Grease Monkey Mechanical' && dan.source === 'Facebook' && dan.campaign === 'Holiday Campaigns', 'dan ' + JSON.stringify(dan));
 ['Product: Apparel', 'Timeline: 2-4 weeks', 'How many Items: Less than 50', 'Do you have a design ready: I have a design ready', 'Lead Country: Canada', 'Campaign: Holiday Campaigns'].forEach(x => assert(dan.details.includes(x), x + ' in ' + dan.details));
 assert.strictEqual(dan.registeredAt, iso(NOW - 3 * H), 'the forwarded copy does not move the registration time');
+// GoHighLevel contact with another email but the same phone: its SMS land on Daniel's lead
+assert.strictEqual(w.get('salesEvents/ghl_g9').leadKey, 'danielgillard20@outlook.com', 'matched by phone');
+assert.strictEqual(w.get('salesLeads/danielgillard20@outlook.com').replies, 1);
+assert.strictEqual(w.get('salesLeads/danielgillard20@outlook.com').followups, 1);
+// an email to two people counts for the lead even when they're second
+assert.strictEqual(w.get('salesLeads/gina@green.io').followups, 1, 'second recipient');
 // full history: a lead email from 200 days ago, with the rep's reply the next day
 const olga = w.get('salesLeads/olga@old.com');
 assert(olga && olga.source === 'Google' && olga.registeredAt === iso(NOW - 200 * D) && olga.followups === 1, 'olga ' + JSON.stringify(olga));
@@ -226,6 +237,9 @@ assert(st0.leadEmails.found >= 4 && st0.leadEmails.unreadable === 1, JSON.string
 w.threads.push([w.msg(NOW - 60e3, 'Leads <noreply@leadsystem.com>', J, 'New lead from Meta', 'Name: Dana Doe\nEmail: dana@dd.com')]);
 w.props.gmailSince = String(NOW - 36e5); w.sandbox.syncNow();
 assert.strictEqual(w.get('salesLeads/dana@dd.com').status, 'active', 'a later lead email confirms a possible lead');
+// the repair run: logs every lead with no conversation and what it found
+{ const logs2 = []; w.sandbox.console.log = x => logs2.push(x); w.sandbox.checkConversations(); w.sandbox.console.log = () => {};
+  assert(logs2.some(l => /leads show no conversation/.test(l)) && logs2.some(l => /^Saved:/.test(l)), logs2.join('\n')); }
 // the check you can run in the script
 const logs = []; w.sandbox.console.log = x => logs.push(x); w.sandbox.checkLeadEmails(); w.sandbox.console.log = () => {};
 assert(logs.some(l => l.includes('✓ lead') && l.includes('gina@green.io')), logs.join('\n'));

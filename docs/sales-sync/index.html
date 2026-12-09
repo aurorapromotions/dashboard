@@ -35,7 +35,7 @@ a{color:var(--accent)}
 <div class="hd"><img src="../assets/logo.png" alt="Aurora Promotions"><h1>Sales Sync setup</h1></div>
 <p class="lead">Connects a sales mailbox (Gmail) and, optionally, <b>GoHighLevel</b> to <b>Team Performance → Sales</b>. Do this once for <b>each</b> sales mailbox, signed in as that mailbox (Google only lets a script read its own mailbox). About 5 minutes. It only <b>reads</b>: it never sends, changes or deletes any email, message or contact.</p>
 
-<div class="step latest"><h2><i>★</i>Latest update (10 Dec, full lead history): helper only</h2>
+<div class="step latest"><h2><i>★</i>Latest update (10 Dec, missing conversations): helper + one repair run</h2>
 <p style="margin:0 0 8px;color:var(--ink-2)">The database rules haven't changed since the last update. If you already published them, skip A. Only <b>B</b> is needed.</p>
 <details><summary style="cursor:pointer;color:var(--ink-2)">A. Database rules (only if not published yet)</summary><p style="margin:8px 0 8px;color:var(--ink-2)"><b>A. Database rules</b> (the dashboard owner, on a computer, about 1 minute). Needed for the <b>Not a lead</b> button.</p><ol>
 <li>Click <b>Copy database rules</b> below.</li>
@@ -44,13 +44,14 @@ a{color:var(--accent)}
 <li>Click <b>Publish</b>.</li>
 </ol><div class="copy"><button class="btn" data-copy="firestore.rules">Copy database rules</button><button class="btn sec" data-show="firestore.rules">Show</button><span class="ok" id="ok-firestore.rules"></span></div>
 </details>
-<p style="margin:14px 0 8px;color:var(--ink-2)"><b>B. Helper code</b> (signed in as jessica@aurorapromotions.ca). Reads <b>every</b> lead email ever received (any subject containing "New lead", with anything before or after), takes name, email, phone, company, source, campaign and every form answer, then pulls each lead's whole conversation (Gmail, and GoHighLevel where it can find the contact). A large history takes a few hours of 15-minute runs; the newest leads appear first, and the Sales leads status line shows progress:</p><ol>
+<p style="margin:14px 0 8px;color:var(--ink-2)"><b>B. Helper code</b> (signed in as jessica@aurorapromotions.ca). Matches messages to a lead by email <b>or phone</b> (GoHighLevel contacts often have another email or only a phone), counts emails sent to several people (To and CC), and fetches GoHighLevel history again now that it's connected:</p><ol>
 <li>Click <b>Copy helper code</b> below.</li>
 <li>Open <a href="https://script.google.com" target="_blank" rel="noopener">script.google.com</a> → <b>Aurora Sales Sync</b> → click <b>Code.gs</b> on the left.</li>
 <li>Click inside the code, <b>Ctrl+A</b>, <b>Ctrl+V</b>, then <b>Ctrl+S</b> to save.</li>
 <li>In the box at the top choose <b>setup</b> and click <b>▶ Run</b> (click <b>Allow</b> if Google asks). Wait for <b>All set ✓</b> at the bottom.</li>
 </ol><div class="copy"><button class="btn" data-copy="Code.gs" data-ok="ok-Code.gs-top">Copy helper code</button><button class="btn sec" data-show="Code.gs">Show</button><span class="ok" id="ok-Code.gs-top"></span></div>
-<p style="margin:12px 0 6px;color:var(--ink-2)"><b>C. Check (1 minute):</b> in the script, choose <b>checkLeadEmails</b> in the box at the top, click <b>▶ Run</b>, and look at the <b>Execution log</b>. It lists every lead email from the last 30 days: <b>✓</b> = in the dashboard, <b>✗</b> = not yet (added on the next sync). Send us a screenshot if something stays ✗ or it says no lead emails were found.</p>
+<p style="margin:12px 0 6px;color:var(--ink-2)"><b>C. Repair missing conversations (2 minutes):</b> in the script, choose <b>checkConversations</b> in the box at the top and click <b>▶ Run</b>. It looks again for every lead that shows no conversation (in Gmail and GoHighLevel, by email and phone), adds what it finds, and logs one line per lead. Run it again if the log says it stopped early. Send us the log if some leads still say "nothing found".</p>
+<p style="margin:12px 0 6px;color:var(--ink-2)"><b>D. Check lead emails (1 minute):</b> in the script, choose <b>checkLeadEmails</b> in the box at the top, click <b>▶ Run</b>, and look at the <b>Execution log</b>. It lists every lead email from the last 30 days: <b>✓</b> = in the dashboard, <b>✗</b> = not yet (added on the next sync). Send us a screenshot if something stays ✗ or it says no lead emails were found.</p>
 <p style="margin:10px 0 0;color:var(--ink-2)">Setting up a mailbox for the first time? Follow steps 0 to 5 below instead.</p></div>
 
 <div class="step"><h2><i>0</i>Before you start (the dashboard owner, about 1 minute)</h2><ol>

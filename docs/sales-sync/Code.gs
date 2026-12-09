@@ -72,6 +72,33 @@ function checkLeadEmails() {
   log_(n ? n + ' lead emails found. ✗ lines are added on the next sync (or tell us the subject/format if they stay ✗).' : 'No lead emails found in this mailbox in the last 30 days. Are the lead notifications sent to a different address?');
 }
 
+/** Looks again for the conversation of every lead that shows none (or little) in the dashboard, in this Gmail and in
+ *  GoHighLevel, adds what it finds and logs what it found for each. Choose "checkConversations" above and click Run. */
+function checkConversations() {
+  var ctx = context_(), batch = { events: [], info: {} }, mine = {}; mine[ctx.mailbox] = 1;
+  GmailApp.getAliases().forEach(function (a) { mine[lc_(a)] = 1; });
+  var leads = fsQuery_('salesLeads', null, null, ['email', 'phone', 'name', 'messageCount', 'status']).filter(function (d) {
+    return d.data.status !== 'notlead' && (+d.data.messageCount || 0) <= 1;
+  });
+  log_(leads.length + ' leads show no conversation. Looking in ' + ctx.mailbox + (ctx.ghlKey ? ' and GoHighLevel' : ' (GoHighLevel isn\'t set up on this mailbox)') + '…');
+  leads.slice(0, 40).forEach(function (d) {
+    if (ranFor_(ctx, 240e3)) return;
+    var email = lc_(d.data.email), g = 0, before = batch.events.length;
+    if (email) GmailApp.search('(from:' + email + ' OR to:' + email + ' OR cc:' + email + ') -in:chats -in:spam -in:trash -in:drafts', 0, 100).forEach(function (th) {
+      th.getMessages().forEach(function (m) {
+        if (m.isDraft() || leadSource_(ctx, m.getSubject()) !== null) return;
+        var from = addr_(m.getFrom()), base = { id: 'gm_' + m.getId(), key: d.id, at: m.getDate().toISOString(), channel: 'gmail', auto: false, subject: String(m.getSubject() || '').slice(0, 150), mailbox: ctx.mailbox, snippet: snippet_(m.getPlainBody()) };
+        if (from.email === email) { addEvent_(batch, ext_(base, { dir: 'in', kind: 'email', via: 'Gmail' }), {}); g++; }
+        else if (mine[from.email] && addrs_(m.getTo() + ',' + m.getCc()).some(function (a) { return a.email === email; })) { addEvent_(batch, ext_(base, { dir: 'out', kind: 'email' }), {}); g++; }
+      });
+    });
+    var h = ctx.ghlKey && ctx.ghlLocation ? ghlHistory_(ctx, batch, d.id, email, d.data.phone) : null;
+    log_('  ' + (d.data.name || d.id) + ' <' + (email || d.data.phone || d.id) + '>: Gmail ' + g + ' emails' + (h ? ' · GoHighLevel ' + h.messages + ' messages (' + (h.contacts ? h.contacts + ' contact found' : 'no contact found by email/phone') + ')' : '') + (batch.events.length === before ? ' → nothing found' : ''));
+  });
+  var r = save_(ctx, batch);
+  log_('Saved: ' + r.msg + '. Refresh the dashboard. Leads still "nothing found" are probably talking from another email address or phone number.');
+}
+
 /** Stops the automatic checks. Run setup again to restart. */
 function stop() {
   ScriptApp.getProjectTriggers().forEach(function (t) { ScriptApp.deleteTrigger(t); });
@@ -144,7 +171,8 @@ function context_() {
     ghlKey: (p.GHL_KEY || '').trim(), ghlLocation: (p.GHL_LOCATION_ID || '').trim(), aiKey: (p.ANTHROPIC_KEY || '').trim(), aiLeft: CFG.aiPerRun,
     ignore: (p.IGNORE || '').split(/[\s,;]+/).concat(Array.isArray(s.notLeads) ? s.notLeads : []).map(lc_).filter(String)
   };
-  ctx.btag = mailbox + '#' + hash_(ctx.leadSig); // "this mailbox has looked back for this lead" (per lead rules version)
+  // "this mailbox has looked back for this lead" (per lead-rules version, and again once GoHighLevel is connected)
+  ctx.btag = mailbox + '#' + hash_(ctx.leadSig + (ctx.ghlKey && ctx.ghlLocation ? '|ghl' : ''));
   return ctx;
 }
 
@@ -216,20 +244,28 @@ function backfillLeads_(ctx, batch) {
       });
     }
     // GoHighLevel: the contact's whole SMS/email history (best effort)
-    if (ctx.ghlKey && ctx.ghlLocation && (email || d.data.phone)) {
-      try {
-        var loc = encodeURIComponent(ctx.ghlLocation);
-        var dup = ghl_(ctx, 'get', '/contacts/search/duplicate?locationId=' + loc + (email ? '&email=' + encodeURIComponent(email) : '&number=' + encodeURIComponent(phoneKey_(d.data.phone))));
-        var cid = dup && dup.contact && dup.contact.id;
-        if (cid) (ghl_(ctx, 'get', '/conversations/search?locationId=' + loc + '&contactId=' + encodeURIComponent(cid)).conversations || []).forEach(function (cv) {
-          n += ghlMessages_(ctx, batch, cv.id, { key: d.id }, 0);
-        });
-      } catch (e) { log_('GoHighLevel history skipped for ' + d.id + ': ' + e.message); }
-    }
+    if (ctx.ghlKey && ctx.ghlLocation && (email || d.data.phone)) n += ghlHistory_(ctx, batch, d.id, email, d.data.phone).messages;
     ctx.backfilled.push(d.id);
   });
   return { ok: true, msg: ctx.backfilled.length ? 'full history for ' + ctx.backfilled.length + ' leads (' + n + ' messages)' : '' };
 }
+/** A lead's whole GoHighLevel history: finds the contact(s) by email and by phone. */
+function ghlHistory_(ctx, batch, key, email, phone) {
+  var loc = encodeURIComponent(ctx.ghlLocation), ids = {}, n = 0, convs = 0;
+  var find = function (q) { try { var r = ghl_(ctx, 'get', '/contacts/search/duplicate?locationId=' + loc + q); if (r && r.contact && r.contact.id) ids[r.contact.id] = 1; } catch (e) { log_('GoHighLevel contact lookup: ' + e.message); } };
+  if (email) find('&email=' + encodeURIComponent(email));
+  var pk = phoneKey_(phone);
+  if (pk) find('&number=' + encodeURIComponent(pk));
+  Object.keys(ids).forEach(function (cid) {
+    try {
+      (ghl_(ctx, 'get', '/conversations/search?locationId=' + loc + '&contactId=' + encodeURIComponent(cid)).conversations || []).forEach(function (cv) {
+        convs++; n += ghlMessages_(ctx, batch, cv.id, { key: key }, 0);
+      });
+    } catch (e) { log_('GoHighLevel conversations: ' + e.message); }
+  });
+  return { contacts: Object.keys(ids).length, conversations: convs, messages: n };
+}
+
 function markBackfilled_(ctx) {
   fsCommit_(ctx.backfilled.map(function (k) {
     return { update: { name: docName_('salesLeads/' + k), fields: {} }, updateMask: { fieldPaths: [] }, currentDocument: { exists: true },
@@ -330,12 +366,16 @@ function gmailMessage_(ctx, batch, mine, m, threadStart) {
     addEvent_(batch, ext_(base, { id: 'gm_' + m.getId(), key: key, dir: 'in', kind: 'form', via: src, campaign: lead.campaign || '', details: lead.details, creates: true }), lead);
     return true;
   }
-  // 2) sent from this mailbox: a follow-up to the (first outside) recipient
+  // 2) sent from this mailbox: a follow-up to each outside recipient (To and CC); only the ones who are leads are kept
   if (mine[from.email]) {
     var to = addrs_(m.getTo() + ',' + m.getCc()).filter(function (a) { return !mine[a.email] && !skipAddr_(ctx, a.email); });
     if (!to.length) return false;
-    addEvent_(batch, ext_(base, { id: 'gm_' + m.getId(), key: to[0].email, dir: 'out', kind: 'email', snippet: snippet_(m.getPlainBody()), before: threadStart < ctx.leadStart }),
-      { name: to[0].name, email: to[0].email });
+    var sn = snippet_(m.getPlainBody()), seenTo = {};
+    to.forEach(function (a, i) {
+      if (seenTo[a.email]) return; seenTo[a.email] = 1;
+      addEvent_(batch, ext_(base, { id: 'gm_' + m.getId() + (i ? '_' + hash_(a.email) : ''), key: a.email, dir: 'out', kind: 'email', snippet: sn, before: threadStart < ctx.leadStart }),
+        { name: a.name, email: a.email });
+    });
     return true;
   }
   // 3) received: a reply from a lead (or, in "any new sender" mode, a new lead)
@@ -575,18 +615,25 @@ function save_(ctx, batch) {
   var existing = fsGetMany_(evs.map(function (e) { return 'salesEvents/' + e.id; }));
   evs = evs.filter(function (e) { return !existing['salesEvents/' + e.id] && !ignoredKey_(ctx, e.key); });
   if (!evs.length) return { ok: true, msg: 'nothing new' };
-  // 2) an SMS lead known only by phone belongs to the lead with that phone (from a lead email)
+  // 2) match each message to its lead by email or phone: a GoHighLevel contact may have another email, or only a phone
+  var initKeys = Object.keys(evs.reduce(function (o, e) { o[e.key] = 1; return o; }, {}));
+  var have = fsGetMany_(initKeys.map(function (k) { return 'salesLeads/' + k; })), alias = {};
+  // phone → lead, only for real leads (existing ones, or new ones from a lead email in this run)
+  var isLeadKey = function (k) { return !!have['salesLeads/' + k] || evs.some(function (e) { return e.key === k && e.creates; }); };
   var byPhone = {};
-  Object.keys(batch.info).forEach(function (k) { var i = batch.info[k], pk = phoneKey_(i.phone); if (k.indexOf('@') > 0 && pk) byPhone[pk] = k; });
-  evs.forEach(function (e) {
-    if (e.key.charAt(0) !== '+') return;
-    if (byPhone[e.key] === undefined) { var hit = fsQueryIds_('salesLeads', 'phoneKey', e.key)[0]; byPhone[e.key] = hit || ''; }
-    if (byPhone[e.key]) {
-      var to = byPhone[e.key], from = batch.info[e.key] || {}, into = batch.info[to] || (batch.info[to] = {});
-      ['name', 'phone', 'company'].forEach(function (f) { if (!into[f] && from[f]) into[f] = from[f]; });
-      e.key = to;
+  initKeys.forEach(function (k) { var pk = phoneKey_((batch.info[k] || {}).phone) || (k.charAt(0) === '+' ? k : ''); if (k.indexOf('@') > 0 && pk && isLeadKey(k)) byPhone[pk] = k; });
+  initKeys.forEach(function (k) {
+    if (isLeadKey(k)) return;
+    var info = batch.info[k] || {}, pk = k.charAt(0) === '+' ? k : phoneKey_(info.phone), hit = '';
+    if (pk) hit = byPhone[pk] || fsQueryIds_('salesLeads', 'phoneKey', pk)[0] || '';
+    if (!hit && k.indexOf('@') > 0) hit = fsQueryIds_('salesLeads', 'email', k).filter(function (x) { return x !== k; })[0] || '';
+    if (hit && hit !== k) {
+      alias[k] = hit;
+      var into = batch.info[hit] || (batch.info[hit] = {});
+      ['name', 'phone', 'company'].forEach(function (f) { if (!into[f] && info[f]) into[f] = info[f]; });
     }
   });
+  evs.forEach(function (e) { if (alias[e.key]) e.key = alias[e.key]; });
   // 3) current leads; in "lead emails" mode, messages with people who aren't leads are dropped
   var keys = Object.keys(evs.reduce(function (o, e) { o[e.key] = 1; return o; }, {}));
   var leads = fsGetMany_(keys.map(function (k) { return 'salesLeads/' + k; }));
