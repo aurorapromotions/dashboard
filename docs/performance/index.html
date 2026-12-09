@@ -68,6 +68,8 @@ td small{display:block;color:var(--muted);font-size:12px}
 .pill.crit{background:var(--crit-soft);color:var(--crit)}
 .pill.info{background:var(--info-soft);color:var(--info-ink)}
 .late{color:var(--crit);font-weight:600}
+.ch{display:inline-block;font-size:11.5px;font-weight:600;padding:1px 7px;border-radius:999px;background:var(--surface-2);color:var(--ink-2);white-space:nowrap;margin:1px 0}
+.ch.on{background:var(--accent);color:var(--accent-ink)}
 .legend{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:6px 16px;background:var(--surface-2);border-radius:8px;padding:10px 12px;margin:0 0 12px;font-size:12.5px;color:var(--ink-2);line-height:1.45}
 .legend b{display:block;font-size:11px;letter-spacing:.05em;text-transform:uppercase;color:var(--ink)}.legend b.late{color:var(--crit)}
 .legend .hint{grid-column:1/-1;font-size:12px}
@@ -131,11 +133,7 @@ legend{font-weight:700;font-size:13px;padding:0 6px}
   </div>
   <div class="bar">
     <nav class="tabs" role="tablist" id="tabs">
-      <button role="tab" data-v="log">Log activity</button>
-      <button role="tab" data-v="mine">My performance</button>
-      <button role="tab" data-v="team" id="tab-team" hidden>Team</button>
-      <button role="tab" data-v="sales" id="tab-sales" hidden>Sales</button>
-      <button role="tab" data-v="settings" id="tab-settings" hidden>Settings</button>
+
     </nav>
     <span class="spacer"></span>
     <div class="seg" id="period" role="group" aria-label="Period"></div>
@@ -144,6 +142,7 @@ legend{font-weight:700;font-size:13px;padding:0 6px}
   <section id="v-log"></section>
   <section id="v-mine" hidden></section>
   <section id="v-team" hidden></section>
+  <section id="v-dept" hidden></section>
   <section id="v-sales" hidden></section>
   <section id="v-settings" hidden></section>
 </main>
@@ -197,7 +196,7 @@ const initials=e=>{const n=nameOf(e).replace(/\(.*\)/,"").trim().split(/\s+/);re
 const colorOf=e=>{let h=0;for(const c of String(e))h=(h*31+c.charCodeAt(0))|0;return `var(--s${Math.abs(h)%8+1})`};
 const av=e=>`<span class="av" style="background:${colorOf(e)}" title="${esc(nameOf(e))}">${esc(initials(e))}</span>`;
 const who=e=>`<span class="who">${av(e)}${esc(nameOf(e))}</span>`;
-const plural=(n,w)=>`${n} ${w}${n===1?"":"s"}`;
+const plural=(n,w)=>`${n} ${n===1?w:/[^aeiou]y$/.test(w)?w.slice(0,-1)+"ies":w+"s"}`;
 const fmtD=d=>{if(!d)return "—";const x=new Date(d+"T12:00");return x.toLocaleDateString("en-CA",{weekday:"short",month:"short",day:"numeric"})};
 const fmtDT=iso=>iso?new Date(iso).toLocaleString("en-CA",{month:"short",day:"numeric",hour:"numeric",minute:"2-digit"}):"—";
 const err=e=>e&&e.code==="permission-denied"?"You don't have permission to do that.":"Couldn't save. Check your connection and try again.";
@@ -230,25 +229,29 @@ const targetLabel=t=>`${t.count} ${t.type||"activities"}${t.platform?` on ${t.pl
 
 // ---------- render ----------
 function render(){
-  const views=["log","mine",...(FULL?["team"]:[]),...(canSales()?["sales"]:[]),...(FULL?["settings"]:[])];
-  if(!views.includes(ui.view))ui.view=FULL?"team":"log";
-  $("#tab-team").hidden=!FULL;$("#tab-sales").hidden=!canSales();$("#tab-settings").hidden=!FULL;
-  document.querySelectorAll("#tabs button").forEach(b=>b.setAttribute("aria-selected",b.dataset.v===ui.view));
-  ["log","mine","team","sales","settings"].forEach(v=>$("#v-"+v).hidden=v!==ui.view);
+  // tabs: managers get an overview, one tab per department and the sales leads; everyone else their own
+  const tabs=[["log","Log activity"],["mine","My performance"],...(FULL?[["team","All departments"],...SET.departments.map(d=>["dept:"+d.id,d.name])]:[]),
+    ...(canSales()?[["sales","Sales leads"]]:[]),...(FULL?[["settings","Settings"]]:[])];
+  if(!tabs.some(t=>t[0]===ui.view))ui.view=FULL?"team":"log";
+  $("#tabs").innerHTML=tabs.map(([v,l])=>`<button role="tab" data-v="${esc(v)}" aria-selected="${v===ui.view}">${esc(l)}</button>`).join("");
+  const sec=ui.view.startsWith("dept:")?"dept":ui.view;
+  ["log","mine","team","dept","sales","settings"].forEach(v=>$("#v-"+v).hidden=v!==sec);
   $("#period").hidden=ui.view==="log"||ui.view==="settings";
   $("#period").innerHTML=PERIODS.map(([k,l])=>`<button type="button" data-p="${k}" aria-pressed="${ui.period===k}">${l}</button>`).join("");
   const d=myDept();
   $("#sub").textContent=FULL?"Daily activity and results for every department.":d?`${d.name} · your own activity and results. Only you and your managers see these.`:"Your own activity and results. Only you and your managers see these.";
   $("#setup-note").innerHTML=denied?`<div class="notice"><b>One-time setup needed.</b> The database rules for Team Performance haven't been published yet. An admin needs to publish the new <code>firestore.rules</code> in the Firebase console (see the Handbook, section "Team Performance").</div>`:"";
-  ({log:renderLog,mine:renderMine,team:renderTeam,sales:renderSales,settings:renderSettings})[ui.view]();
+  ({log:renderLog,mine:renderMine,team:renderTeam,dept:()=>renderDept(ui.view.slice(5)),sales:renderSales,settings:renderSettings})[sec]();
 }
 
 // ----- log activity -----
-const form={type:"",platform:"",date:TODAY,qty:1,title:"",link:"",notes:""};
+const form={dept:"",type:"",platform:"",date:TODAY,qty:1,title:"",link:"",notes:""};
 function renderLog(){
   const el=$("#v-log");
   if(document.activeElement&&el.contains(document.activeElement))return;
-  const d=myDept();
+  // anyone can log for any department (defaults to their own)
+  if(!dept(form.dept))form.dept=(myDept()||SET.departments[0]||{}).id||"";
+  const d=dept(form.dept);
   const types=d?d.types:["Task","Meeting","Other"],plats=d?d.platforms:[];
   if(!types.includes(form.type))form.type=types[0]||"";
   if(plats.length&&!plats.includes(form.platform))form.platform="";
@@ -256,10 +259,11 @@ function renderLog(){
   const today=mine.filter(a=>a.date===TODAY);
   el.innerHTML=`
     <div class="notice info" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><span style="flex:1;min-width:200px"><b>Got a new lead?</b> A phone call, walk-in, referral, DM or trade-show contact: add it so it's followed up and tracked.</span><button class="ap-btn ap-small ap-primary" type="button" data-addlead>+ Add lead</button></div>
-    ${!d&&!FULL?`<div class="notice info">You haven't been put in a department yet, so you see general activity types. Ask an admin to choose your department in Team Performance → Settings.</div>`:""}
+    ${!myDept()&&!FULL?`<div class="notice info">You haven't been put in a department yet, so you see general activity types. Ask an admin to choose your department in Team Performance → Settings.</div>`:""}
     <div class="grid">
       <section class="card c7"><div class="card-h"><h2>What did you do?</h2><span class="hint">Takes less than a minute. Add one line per piece of work.</span></div>
         <form class="card-b stack" id="logf" novalidate>
+          <label class="ap-field" style="max-width:320px"><span>Department</span><select id="f-dept">${SET.departments.map(x=>`<option value="${esc(x.id)}"${x.id===form.dept?" selected":""}>${esc(x.name)}${x.id===deptOf(me)?" (mine)":""}</option>`).join("")}</select></label>
           <div><span class="lbl">Type</span><div class="chips" id="f-types">${types.map(t=>`<button type="button" data-type="${esc(t)}" aria-pressed="${form.type===t}">${esc(t)}</button>`).join("")}</div></div>
           ${plats.length?`<div><span class="lbl">Where</span><div class="chips" id="f-plats"><button type="button" data-plat="" aria-pressed="${!form.platform}">Not specific</button>${plats.map(p=>`<button type="button" data-plat="${esc(p)}" aria-pressed="${form.platform===p}">${esc(p)}</button>`).join("")}</div></div>`:""}
           <div class="fg">
@@ -288,6 +292,7 @@ function bindLog(){
   const f=$("#logf");if(!f)return;
   const keep=()=>{form.date=$("#f-date").value||TODAY;form.qty=$("#f-qty").value;form.title=$("#f-title").value;form.link=$("#f-link").value;form.notes=$("#f-notes").value};
   f.addEventListener("input",keep);
+  $("#f-dept").addEventListener("change",e=>{keep();form.dept=e.target.value;form.type="";form.platform="";e.target.blur();renderLog()});
   f.addEventListener("click",e=>{
     const t=e.target.closest("[data-type]");if(t){form.type=t.dataset.type;f.querySelectorAll("[data-type]").forEach(b=>b.setAttribute("aria-pressed",b===t));return}
     const p=e.target.closest("[data-plat]");if(p){form.platform=p.dataset.plat;f.querySelectorAll("[data-plat]").forEach(b=>b.setAttribute("aria-pressed",b===p))}
@@ -298,7 +303,7 @@ function bindLog(){
     if(link&&!/^https?:\/\/\S+$/i.test(link)){$("#f-msg").textContent="The link should start with https://";return}
     if(!form.date||form.date>TODAY){$("#f-msg").textContent="Pick a date up to today.";return}
     const now=new Date().toISOString();
-    const data={owner:me,dept:deptOf(me),date:form.date,type:form.type,platform:form.platform||"",qty:Math.max(1,Math.min(999,Math.round(+form.qty||1))),
+    const data={owner:me,dept:form.dept||deptOf(me),date:form.date,type:form.type,platform:form.platform||"",qty:Math.max(1,Math.min(999,Math.round(+form.qty||1))),
       title:form.title.trim().slice(0,200),link:link.slice(0,500),notes:form.notes.trim().slice(0,2000),createdAt:now,updatedAt:now};
     const btn=$("#f-save");btn.disabled=true;
     try{await db.collection("activity").doc().set(data);Object.assign(form,{qty:1,title:"",link:"",notes:""});APP.toast("Added to your log ✓");document.activeElement.blur();render()}
@@ -403,7 +408,7 @@ function renderTeam(){
       return `<tr class="click" data-person="${esc(e)}"><td>${who(e)}</td><td class="num">${x.total}</td><td>${top||'<span class="hint">—</span>'}</td>
         <td class="nowrap ${x.last===TODAY?"":"hint"}">${x.last?(x.last===TODAY?"Today":esc(fmtD(x.last))):"Never"}</td><td class="num">${streak(e)}</td></tr>`}).join("");
     return `<section class="card c12" style="margin-bottom:14px"><div class="card-h"><h2>${esc(d.name)}</h2><span class="hint">${plural(ppl.length,"person")} · ${s.total} logged ${esc(periodLabel())}</span>
-        ${d.id==="sales"&&canSales()?'<button class="ap-link" data-go="sales">Sales tracking →</button>':""}</div>
+        <button class="ap-link" data-go="dept:${esc(d.id)}">Open ${esc(d.name)} →</button>${d.id==="sales"&&canSales()?' <button class="ap-link" data-go="sales">Sales leads →</button>':""}</div>
       <div class="card-b">${ppl.length?`<div class="grid">
         <div class="c8"><div class="tw"><table><thead><tr><th>Person</th><th class="num">Logged</th><th>Top activities</th><th>Last logged</th><th class="num">Streak</th></tr></thead><tbody>${rows}</tbody></table></div></div>
         <div class="c4"><span class="lbl">Targets (whole team)</span>${targetsHtml(d.id,ppl)}<span class="lbl" style="margin-top:14px">By type</span>${brk(s.byType.slice(0,6))}</div></div>`
@@ -411,6 +416,46 @@ function renderTeam(){
         ${d.id==="sales"?salesMini():""}</div></section>`;
   }).join("");
   el.innerHTML=(unassigned.length?`<div class="notice info">${plural(unassigned.length,"person")} ${unassigned.length===1?"isn't":"aren't"} in a department yet: ${unassigned.map(m=>esc(m.name||m.email)).join(", ")}. <button class="ap-link" data-go="settings">Choose departments</button></div>`:"")+sections;
+}
+// entries belong to the department they were logged for (older entries: the person's department)
+const entryDept=a=>a.dept||SET.people[a.owner]||"";
+function renderDept(id){
+  const el=$("#v-dept"),d=dept(id);
+  if(!d){ui.view="team";render();return}
+  if(!loaded.act||!loaded.set){el.innerHTML='<div class="card empty">Loading…</div>';return}
+  const r=range(ui.period),active=new Set(MEMBERS.filter(m=>m.active===true).map(m=>m.email));
+  const all=ACT.filter(a=>entryDept(a)===id),list=all.filter(a=>inRange(a.date,r));
+  // people: everyone in the department, plus anyone else who logged work for it
+  const ppl=[...new Set([...Object.keys(SET.people).filter(e=>SET.people[e]===id&&active.has(e)),...list.map(a=>a.owner)])].sort((a,b)=>nameOf(a).localeCompare(nameOf(b)));
+  const tot=x=>x.reduce((n,a)=>n+qty(a),0);
+  const by=(x,k)=>{const m={};x.forEach(a=>{const v=a[k]||"Not specific";m[v]=(m[v]||0)+qty(a)});return Object.entries(m).sort((p,q)=>q[1]-p[1])};
+  const today=new Set(all.filter(a=>a.date===TODAY).map(a=>a.owner));
+  const cells=[];for(let i=13;i>=0;i--){const x=new Date();x.setDate(x.getDate()-i);const k=dayKey(x);cells.push([k,tot(all.filter(a=>a.date===k)),x])}
+  const max=Math.max(1,...cells.map(c=>c[1]));
+  const days=`<div class="days" role="img" aria-label="${esc(d.name)} activity per day, last 14 days">${cells.map(([k,n,x])=>`<div title="${esc(fmtD(k))}: ${n}"><i class="${n?"":"zero"}" style="height:${n?Math.max(6,n/max*100):2}%"></i><span>${x.getDate()}</span></div>`).join("")}</div>`;
+  const rows=ppl.map(e=>{const mine=list.filter(a=>a.owner===e),top=by(mine,"type").slice(0,3).map(([k,v])=>`${esc(k)} ${v}`).join(" · ");
+    const last=all.filter(a=>a.owner===e).map(a=>a.date).sort().pop()||"";
+    return `<tr class="click" data-person="${esc(e)}"><td>${who(e)}${SET.people[e]!==id?' <small class="hint">(helping)</small>':""}</td><td class="num">${tot(mine)}</td><td>${top||'<span class="hint">—</span>'}</td>
+      <td class="nowrap ${last===TODAY?"":"hint"}">${last?(last===TODAY?"Today":esc(fmtD(last))):"Never"}</td><td class="num">${streak(e)}</td></tr>`}).join("");
+  const members=ppl.filter(e=>SET.people[e]===id);
+  el.innerHTML=`
+    ${id==="sales"&&canSales()?`<div class="notice info" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><span style="flex:1;min-width:220px"><b>Lead tracking</b> (Gmail + GoHighLevel, follow-ups, replies) is on its own tab.</span><button class="ap-btn ap-small" data-go="sales">Open Sales leads →</button></div>`:""}
+    <div class="kpis">
+      <div class="card kpi"><div class="l">People</div><div class="v">${members.length}</div><div class="s">${ppl.length>members.length?`+ ${ppl.length-members.length} helping`:"in "+esc(d.name)}</div></div>
+      <div class="card kpi"><div class="l">Logged ${esc(periodLabel())}</div><div class="v">${tot(list)}</div><div class="s">${plural(list.length,"entry")}</div></div>
+      <div class="card kpi"><div class="l">Logged today</div><div class="v">${today.size} / ${members.length||0}</div><div class="s ${members.length&&members.every(e=>today.has(e))?"good":""}">${members.length?"people with an entry today":"no one in this department yet"}</div></div>
+      <div class="card kpi"><div class="l">Top activity</div><div class="v" style="font-size:20px">${esc((by(list,"type")[0]||["—"])[0])}</div><div class="s">${esc(periodLabel())}</div></div></div>
+    <div class="grid">
+      <section class="card c8"><div class="card-h"><h2>People</h2><span class="hint">${esc(periodLabel())} · click a person for details</span></div>
+        <div class="card-b">${ppl.length?`<div class="tw"><table><thead><tr><th>Person</th><th class="num">Logged</th><th>Top activities</th><th>Last logged</th><th class="num">Streak</th></tr></thead><tbody>${rows}</tbody></table></div>`
+          :`<p class="hint" style="margin:0">No one in ${esc(d.name)} yet.${FULL?' Choose people\'s departments in <button class="ap-link" data-go="settings">Settings</button>.':""}</p>`}</div></section>
+      <section class="card c4"><div class="card-h"><h2>Targets</h2><span class="hint">whole team</span></div><div class="card-b">${targetsHtml(id,members.length?members:ppl)}</div></section>
+      <section class="card c4"><div class="card-h"><h2>By type</h2><span class="hint">${esc(periodLabel())}</span></div><div class="card-b">${brk(by(list,"type"))}</div></section>
+      <section class="card c4"><div class="card-h"><h2>By platform</h2><span class="hint">${esc(periodLabel())}</span></div><div class="card-b">${brk(by(list,"platform").filter(([k])=>k!=="Not specific"))}</div></section>
+      <section class="card c4"><div class="card-h"><h2>Last 14 days</h2></div><div class="card-b">${days}</div></section>
+      <section class="card c12"><div class="card-h"><h2>Latest entries</h2><span class="hint">${esc(periodLabel())} · click to open</span></div>
+        <div class="card-b">${list.sort((a,b)=>b.date.localeCompare(a.date)||String(b.createdAt).localeCompare(String(a.createdAt))).slice(0,30).map(entryHtml).join("")||'<div class="empty" style="padding:20px 0">Nothing logged in this period.</div>'}</div></section>
+    </div>`;
 }
 function openPerson(e){
   const s=summary([e]),d=dept(deptOf(e));
@@ -454,6 +499,27 @@ function nextStep(l){
   return {kind:"followup",n:outs+1,day,due,late:daysBetween(due,new Date()),sort:due-0};
 }
 const isDue=x=>x.kind==="reply"||(x.kind==="followup"&&x.late>=0);
+// where each conversation happens: Gmail, GoHighLevel SMS or GoHighLevel email (from the tracked messages)
+const CHANNELS=["Gmail","GHL SMS","GHL email"];
+const chOf=e=>e.channel==="ghl"?(e.kind==="sms"?"GHL SMS":"GHL email"):e.channel==="gmail"?"Gmail":null;
+let CH={src:null,map:{}};
+function channelsOf(l){
+  if(CH.src!==EVENTS){const m={};
+    EVENTS.forEach(e=>{const c=e.kind==="form"?null:chOf(e);if(!c)return;
+      const x=m[e.leadKey]||(m[e.leadKey]={counts:{},now:null,nowAt:"",lastIn:null,lastInAt:"",lastOut:null,lastOutAt:""});
+      x.counts[c]=(x.counts[c]||0)+1;
+      if(!e.auto&&e.at>x.nowAt){x.nowAt=e.at;x.now=c}
+      if(e.dir==="in"&&e.at>x.lastInAt){x.lastInAt=e.at;x.lastIn=c}
+      if(e.dir==="out"&&!e.auto&&e.at>x.lastOutAt){x.lastOutAt=e.at;x.lastOut=c}});
+    CH={src:EVENTS,map:m}}
+  const x=CH.map[l._id];if(x)return x;
+  // messages older than what's loaded: fall back to what the lead remembers
+  const v=String(l.lastInVia||""),c=/SMS/.test(v)?"GHL SMS":/GHL/.test(v)?"GHL email":/Gmail/.test(v)?"Gmail":null;
+  return {counts:{},now:c,lastIn:c,lastOut:null};
+}
+const chChips=l=>{const x=channelsOf(l),e=Object.entries(x.counts);
+  if(!e.length)return x.now?`<span class="ch on">${esc(x.now)}</span>`:'<span class="hint">—</span>';
+  return e.sort((a,b)=>CHANNELS.indexOf(a[0])-CHANNELS.indexOf(b[0])).map(([c,n])=>`<span class="ch ${c===x.now?"on":""}" title="${n} message${n===1?"":"s"} on ${esc(c)}${c===x.now?" · where the conversation is now":""}">${esc(c)} ${n}</span>`).join(" ")};
 function stepPill(x){
   if(x.kind==="closed")return `<span class="pill ${x.label==="Won"?"good":""}">${esc(x.label)}</span>`;
   if(x.kind==="reply")return `<span class="pill crit">${x.first?"First response needed":"Client is waiting for a reply"}${x.late?` · ${plural(x.late,"day")}`:""}</span>`;
@@ -505,8 +571,9 @@ function renderSales(){
   const el=$("#v-sales");
   if(!connected()){el.innerHTML=`<div style="text-align:right;margin-bottom:12px"><button class="ap-btn ap-primary" type="button" data-addlead>+ Add lead</button></div><div class="card empty"><h3>Not connected yet</h3>Once a sales mailbox is connected (Settings → Sales mailboxes, then the <a href="../sales-sync/">Sales Sync setup</a>), every lead email (like "New lead from Meta!"), follow-up and reply from Gmail, and every SMS and email in GoHighLevel shows up here automatically.</div>`;return}
   const s=salesStats(),r=range(ui.period),open=ui.leads==="open",closed=ui.leads==="closed";
+  const chan=CHANNELS.includes(ui.chan)?ui.chan:"";
   const leads=(open?LEADS.filter(l=>leadState(l)==="active"&&leadDate(l)):closed?LEADS.filter(l=>leadState(l)!=="active")
-    :LEADS.filter(l=>leadDate(l)&&inRange(dayKey(new Date(leadDate(l))),r)))
+    :LEADS.filter(l=>leadDate(l)&&inRange(dayKey(new Date(leadDate(l))),r))).filter(l=>!chan||channelsOf(l).now===chan)
     .sort((a,b)=>closed?String(leadStatus(b).at||"").localeCompare(String(leadStatus(a).at||"")):String(leadDate(b)).localeCompare(String(leadDate(a))));
   const src={};s.newLeads.forEach(l=>{const k=l.source||"Email";src[k]=(src[k]||0)+1});
   const what=o=>o.x.kind==="reply"?(o.x.first?"New lead: send the first response":"Client wrote: reply"):`Follow-up ${o.x.n} (day ${o.x.day})`;
@@ -517,22 +584,26 @@ function renderSales(){
         <div class="card-b"><div class="legend" role="note" aria-label="What the labels mean">
           <span><b>Waiting</b> The client wrote last (new lead or a reply) and hasn't been answered. Shows how long. Answer these first.</span>
           <span><b class="late">Overdue</b> We wrote last, the client hasn't replied, and the scheduled follow-up date has passed. Shows how many days late.</span>
-          <span><b>Today</b> A follow-up is due today.</span>
-          <span class="hint">Each one clears as soon as an email or SMS is sent. Won, lost or stopped leads leave the list.</span></div>${s.due.length?`<div class="tw"><table><thead><tr><th>Lead</th><th>What's needed</th><th>When</th><th>Last email sent</th><th>Client replied</th></tr></thead><tbody>${s.due.map(o=>`<tr class="click" data-lead="${esc(o.l._id)}">
+          <span><b>Today</b> A follow-up is due today. <b style="display:inline">Where</b> = the channel to answer on (Gmail, GHL SMS or GHL email).</span>
+          <span class="hint">Each one clears as soon as an email or SMS is sent. Won, lost or stopped leads leave the list.</span></div>${s.due.length?`<div class="tw"><table><thead><tr><th>Lead</th><th>What's needed</th><th>When</th><th>Where</th><th>Last message sent</th><th>Client replied</th></tr></thead><tbody>${s.due.map(o=>{const c=channelsOf(o.l),on=o.x.kind==="reply"?c.lastIn:(c.lastOut||c.now);
+          return `<tr class="click" data-lead="${esc(o.l._id)}">
           <td><b>${esc(leadName(o.l))}</b><small>${esc(o.l.source||o.l.company||o.l.email||"")}</small></td><td>${esc(what(o))}</td><td class="nowrap">${when(o)}</td>
-          <td class="nowrap">${o.l.lastOutAt?fmtDT(o.l.lastOutAt):"Not yet"}</td><td class="nowrap">${o.l.replies?`Yes · ${shortD(o.l.lastReplyAt)}`:"Not yet"}</td></tr>`).join("")}</tbody></table></div>`
+          <td class="nowrap">${on?`<span class="ch on" title="${o.x.kind==="reply"?"the client last wrote on":"the conversation is on"} ${esc(on)}">${esc(on)}</span>`:'<span class="hint">—</span>'}</td>
+          <td class="nowrap">${o.l.lastOutAt?fmtDT(o.l.lastOutAt):"Not yet"}${c.lastOut?` <small>${esc(c.lastOut)}</small>`:""}</td><td class="nowrap">${o.l.replies?`Yes · ${shortD(o.l.lastReplyAt)}`:"Not yet"}</td></tr>`}).join("")}</tbody></table></div>`
           :'<div class="empty" style="padding:18px 0">Nothing due. Every lead has been answered and followed up. 🎉</div>'}</div></section>
       <section class="card c4"><div class="card-h"><h2>Where leads came from</h2><span class="hint">${esc(periodLabel())}</span></div><div class="card-b">${brk(Object.entries(src).sort((a,b)=>b[1]-a[1]))}</div></section>
       <section class="card c12"><div class="card-h"><h2>${open?"All open leads":closed?"Closed leads":`Leads registered ${esc(periodLabel())}`}</h2>
-          <span class="seg" role="group" aria-label="Which leads" style="margin-left:auto"><button data-leads="period" aria-pressed="${!open&&!closed}">${esc(periodLabel())}</button><button data-leads="open" aria-pressed="${open}">All open</button><button data-leads="closed" aria-pressed="${closed}">Won / lost / stopped</button></span></div>
-        <div class="card-b">${leads.length?`<div class="tw"><table><thead><tr><th>Lead</th><th>Source</th><th>Registered</th><th>First email</th><th>Last email sent</th><th>Client replied</th><th class="num">Follow-ups</th><th>Next step</th></tr></thead><tbody>
+          <span class="seg" role="group" aria-label="Which leads" style="margin-left:auto"><button data-leads="period" aria-pressed="${!open&&!closed}">${esc(periodLabel())}</button><button data-leads="open" aria-pressed="${open}">All open</button><button data-leads="closed" aria-pressed="${closed}">Won / lost / stopped</button></span>
+          <select data-chan aria-label="Conversation now on" style="margin-left:8px;border:1px solid var(--line-strong);border-radius:8px;padding:6px 8px;background:var(--surface)"><option value="">All channels</option>${CHANNELS.map(c=>`<option value="${esc(c)}"${c===chan?" selected":""}>Now on ${esc(c)}</option>`).join("")}</select></div>
+        <div class="card-b">${leads.length?`<div class="tw"><table><thead><tr><th>Lead</th><th>Source</th><th>Registered</th><th>First response</th><th>Last message sent</th><th>Client replied</th><th>Talking on</th><th class="num">Follow-ups</th><th>Next step</th></tr></thead><tbody>
           ${leads.map(l=>{const w=l.firstOutAt?new Date(l.firstOutAt)-new Date(leadDate(l)):null;
             return `<tr class="click" data-lead="${esc(l._id)}"><td><b>${esc(leadName(l))}</b><small>${esc(l.company||l.email||l.phone||"")}</small></td><td>${esc(l.source||"Email")}</td>
             <td class="nowrap">${fmtDT(leadDate(l))}</td><td class="nowrap">${l.firstOutAt?`${shortD(l.firstOutAt)} <small>${hours(w)} later</small>`:'<span class="late">Not yet</span>'}</td>
             <td class="nowrap">${l.lastOutAt?fmtDT(l.lastOutAt):"—"}</td><td class="nowrap">${l.replies?`<span class="good">Yes</span> · ${shortD(l.lastReplyAt)}`:"Not yet"}</td>
-            <td class="num">${+l.followups||0}</td><td>${stepPill(nextStep(l))}</td></tr>`}).join("")}</tbody></table></div>`
-          :`<div class="empty" style="padding:18px 0">${open?"No open leads.":closed?"No closed leads yet.":"No new leads in this period."}</div>`}
-          <p class="hint" style="margin:10px 0 0">Follow-up schedule: ${esc(scheduleText())}. Day 1 is the day the lead registered; a reply from the client restarts it.${FULL?' Change it in Settings.':""}</p></div></section>
+            <td>${chChips(l)}</td><td class="num">${+l.followups||0}</td><td>${stepPill(nextStep(l))}</td></tr>`}).join("")}</tbody></table></div>`
+          :`<div class="empty" style="padding:18px 0">${chan?`No leads whose conversation is now on ${esc(chan)}.`:open?"No open leads.":closed?"No closed leads yet.":"No new leads in this period."}</div>`}
+          <p class="hint" style="margin:10px 0 0">Follow-up schedule: ${esc(scheduleText())}. Day 1 is the day the lead registered; a reply from the client restarts it.${FULL?' Change it in Settings.':""}
+            <b>Talking on</b> counts the messages on each channel; the highlighted one is where the conversation is now. Replies and follow-ups count on any channel.</p></div></section>
     </div>`;
 }
 // a short summary of the conversation so far (the AI one from the helper when it's switched on)
@@ -563,6 +634,7 @@ async function openLead(id){
       ${f("Last email sent",l.lastOutAt?`${fmtDT(l.lastOutAt)}${l.lastOutVia?` · ${esc(l.lastOutVia)}`:""}`:"—")}
       ${f("Client replied",l.replies?`Yes, ${plural(+l.replies,"time")} · last ${fmtDT(l.lastReplyAt)}`:"Not yet")}
       ${f("Follow-ups sent",`${+l.followups||0}${l.autoCount?` + ${l.autoCount} automated`:""}`)}
+      ${f("Talking on",chChips(l)+(channelsOf(l).now?`<br><small class="hint">Now on ${esc(channelsOf(l).now)}${channelsOf(l).lastIn?` · client last wrote on ${esc(channelsOf(l).lastIn)}`:""}</small>`:""))}
       ${f("Handled by",esc(nameOf(l.owner)||"—"))}</div>
     <div><span class="lbl">Next step</span> ${stepPill(x)}${x.kind==="followup"?` <span class="hint">day ${x.day} of the schedule</span>`:""}</div>
     <fieldset><legend>Summary</legend><p id="lead-sum" style="margin:0;line-height:1.5">${l.summary?esc(l.summary):'<span class="hint">Loading…</span>'}</p><small class="hint">${l.summary?`Written by AI from the messages${l.summaryAt?`, ${shortD(l.summaryAt)}`:""}.`:"Automatic summary from the dates and messages."}</small></fieldset>
@@ -775,7 +847,7 @@ function drawer(title,body,foot){
 }
 
 // ---------- events ----------
-$("#tabs").onclick=e=>{const v=e.target.dataset?.v;if(v){ui.view=v;saveUi();render();window.scrollTo(0,0)}};
+$("#tabs").onclick=e=>{const v=e.target.closest("[data-v]")?.dataset.v;if(v){ui.view=v;saveUi();render();window.scrollTo(0,0)}};
 $("#period").onclick=e=>{const p=e.target.closest("[data-p]");if(p){ui.period=p.dataset.p;saveUi();render()}};
 document.querySelector("main").addEventListener("click",e=>{
   if(ui.view==="settings"){settingsClick(e);return}
@@ -787,6 +859,7 @@ document.querySelector("main").addEventListener("click",e=>{
   const lv=e.target.closest("[data-leads]");if(lv){ui.leads=lv.dataset.leads;saveUi();render();return}
   const l=e.target.closest("[data-lead]");if(l)openLead(l.dataset.lead);
 });
+document.querySelector("main").addEventListener("change",e=>{const c=e.target.closest("[data-chan]");if(c){ui.chan=c.value;saveUi();c.blur();render()}});
 document.addEventListener("focusout",()=>setTimeout(()=>{if(pending&&!(document.activeElement&&document.activeElement.closest("#page")&&/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName))){pending=false;render()}},80));
 
 // ---------- data ----------
