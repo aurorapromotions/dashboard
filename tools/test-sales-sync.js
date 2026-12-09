@@ -33,6 +33,11 @@ function world() {
     [msg(NOW - 2 * D, 'Supplier <rep@vendor.com>', J, 'Your order shipped', 'Tracking 123'),
      msg(NOW - 2 * D + H, 'Jessica <' + J + '>', 'rep@vendor.com', 'Re: Your order shipped', 'Thanks')],
     [msg(NOW - D, 'Deals <deals@store.com>', J, 'Sale!', '', { headers: { 'List-Unsubscribe': '<x>' } })],
+    // the real lead-email format (subject just "New lead"); an old one (200 days) and a forwarded copy
+    [msg(NOW - 3 * H, 'Website <noreply@aurorapromotions.ca>', J, 'New lead', 'Hi, A new lead comes from Holiday Campaigns. Please check asap!\n\n\nName: Daniel Gillard\n\nEmail: danielgillard20@outlook.com\n\nPhone: (709) 632-6505\n\nCompany: Grease Monkey Mechanical\n\nProduct: Apparel\n\nTimeline: 2-4 weeks\n\nHow many Items: Less than 50\n\nDo you have a design ready: I have a design ready\n\nLead Country: Canada\nSource: facebook')],
+    [msg(NOW - 200 * D, 'Website <noreply@aurorapromotions.ca>', J, '🔥 New lead - Spring', 'Name: Olga Old\nEmail: olga@old.com\nSource: google'),
+     msg(NOW - 199 * D, 'Jessica <' + J + '>', 'olga@old.com', 'Your quote', 'Hi Olga, here is your quote.')],
+    [msg(NOW - 2 * H, 'Ihsan <ihsan@aurorapromotions.ca>', J, 'Fwd: New lead', '---------- Forwarded message ---------\nName: Daniel Gillard\nEmail: danielgillard20@outlook.com')],
     // a new person asking for a quote (no lead email): goes to "To check"
     [msg(NOW - 30 * H, 'Dana Doe <dana@dd.com>', J, 'Quote for 300 mugs', 'Hi, we are looking for 300 branded mugs by January. Can you send pricing?')],
     // later, a lead email arrives for someone already in "To check": confirmed automatically
@@ -183,7 +188,7 @@ const zoe = w.get('salesLeads/zoe@z.com');
 assert(zoe.manual && zoe.addedBy === 'ihsan@aurorapromotions.ca' && zoe.source === 'Phone call' && zoe.registeredAt === iso(NOW - 5 * D), 'zoe ' + JSON.stringify(zoe));
 assert.strictEqual(zoe.followups, 1); assert.strictEqual(zoe.firstOutAt, iso(NOW - 4 * D));
 assert.strictEqual(zoe.replies, 1); assert.strictEqual(zoe.lastReplyAt, iso(NOW - 3 * D)); assert.strictEqual(zoe.needsReply, true);
-assert.deepStrictEqual(zoe.backfillDone, [J]);
+assert(zoe.backfillDone.length === 1 && zoe.backfillDone[0].startsWith(J + '#'), JSON.stringify(zoe.backfillDone));
 assert(w.get('salesEvents/gm_m10'), 'the older email is kept as history in the conversation');
 // a rep marks Bob as won in the dashboard; later syncs and a rebuild keep it
 w.db['salesLeads/bob@client.ca'].status = { stringValue: 'won' }; w.db['salesLeads/bob@client.ca'].statusBy = { stringValue: J };
@@ -196,6 +201,14 @@ w.db['salesLeads/bob@client.ca'].status = { stringValue: 'won' }; w.db['salesLea
   w2.sandbox.syncNow(); S.now = real; G.search = search;
   assert(w2.get('salesLeads/gina@green.io'), 'newest lead (6 h ago) is added even while catching up');
   assert(/catching up/.test(w2.get('settings/performance').syncs.jessica_aurorapromotions_ca.gmail.msg), 'status says it is catching up'); }
+// the real lead-email format
+const dan = w.get('salesLeads/danielgillard20@outlook.com');
+assert(dan && dan.name === 'Daniel Gillard' && dan.phone === '(709) 632-6505' && dan.company === 'Grease Monkey Mechanical' && dan.source === 'Facebook' && dan.campaign === 'Holiday Campaigns', 'dan ' + JSON.stringify(dan));
+['Product: Apparel', 'Timeline: 2-4 weeks', 'How many Items: Less than 50', 'Do you have a design ready: I have a design ready', 'Lead Country: Canada', 'Campaign: Holiday Campaigns'].forEach(x => assert(dan.details.includes(x), x + ' in ' + dan.details));
+assert.strictEqual(dan.registeredAt, iso(NOW - 3 * H), 'the forwarded copy does not move the registration time');
+// full history: a lead email from 200 days ago, with the rep's reply the next day
+const olga = w.get('salesLeads/olga@old.com');
+assert(olga && olga.source === 'Google' && olga.registeredAt === iso(NOW - 200 * D) && olga.followups === 1, 'olga ' + JSON.stringify(olga));
 // possible leads wait in "To check"; suppliers (shipping emails) and replies don't
 const dana = w.get('salesLeads/dana@dd.com');
 assert(dana && dana.status === 'review' && dana.source === 'Direct email' && dana.details.includes('300 branded mugs'), 'dana ' + JSON.stringify(dana));
@@ -207,7 +220,7 @@ const gina = w.get('salesLeads/gina@green.io');
 assert(gina && gina.source === 'Google Ads' && gina.name === 'Gina Green' && gina.phone === '647-555-0303', 'gina ' + JSON.stringify(gina));
 const unread = Object.keys(w.db).filter(k => k.startsWith('salesLeads/gmail-'));
 assert.strictEqual(unread.length, 1, 'a lead email without contact details is still a lead');
-assert.strictEqual(w.get(unread[0]).source, 'New lead');
+assert.strictEqual(w.get(unread[0]).source, 'Lead email');
 const st0 = w.get('settings/performance').syncs.jessica_aurorapromotions_ca;
 assert(st0.leadEmails.found >= 4 && st0.leadEmails.unreadable === 1, JSON.stringify(st0.leadEmails));
 w.threads.push([w.msg(NOW - 60e3, 'Leads <noreply@leadsystem.com>', J, 'New lead from Meta', 'Name: Dana Doe\nEmail: dana@dd.com')]);
@@ -244,7 +257,7 @@ assert(w.get('salesLeads/bob@client.ca'));
 const { leadSource_, parseLead_ } = { leadSource_: vm.runInContext('leadSource_', w.sandbox), parseLead_: vm.runInContext('parseLead_', w.sandbox) };
 const ctx = { subjects: ['New lead from', 'Quote request'], ignore: [], domain: 'aurorapromotions.ca' };
 assert.strictEqual(leadSource_(ctx, 'New lead from Paid Search!'), 'Paid Search');
-assert.strictEqual(leadSource_(ctx, 'RE: New lead from Meta!'), null);
+assert.strictEqual(leadSource_(ctx, 'RE: New lead from Meta!'), 'Meta'); // any prefix counts (a copy without the form is skipped later)
 assert.strictEqual(leadSource_(ctx, 'Quote request'), 'Quote request');
 assert.strictEqual(leadSource_(ctx, 'Hello'), null);
 const p = parseLead_(ctx, {}, '**Full Name:** Zed Q\n**E-mail Address:** ZED@Q.com\nMobile: +1 (416) 555-0101', '');

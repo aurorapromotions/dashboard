@@ -81,7 +81,7 @@ function stop() {
 /** Clears the sync memory so the next run re-reads the last 30 days (nothing is double counted). */
 function resetSync() {
   var p = PropertiesService.getScriptProperties();
-  ['gmailSince', 'ghlSince', 'ghlContactsSince', 'leadSig'].forEach(function (k) { p.deleteProperty(k); });
+  ['gmailSince', 'ghlSince', 'ghlContactsSince', 'leadSig', 'historyOffset', 'historyDone'].forEach(function (k) { p.deleteProperty(k); });
   log_('Reset. The next run rebuilds this mailbox from the last ' + CFG.backfillDays + ' days.');
 }
 
@@ -97,7 +97,9 @@ function syncNow() {
     var rebuilt = ctx.p.leadSig !== ctx.leadSig ? safe_(function () { return rebuild_(ctx); }) : null;
     if (!rebuilt || rebuilt.ok) {
       res.gmail = safe_(function () { return syncGmail_(ctx, batch); });
-      var back = safe_(function () { return backfillManual_(ctx, batch); });
+      var hist = safe_(function () { return historyLeads_(ctx, batch); });
+      if (hist.msg) res.gmail.msg += ' · ' + hist.msg;
+      var back = safe_(function () { return backfillLeads_(ctx, batch); });
       if (back.msg) res.gmail.msg += ' · ' + back.msg;
       res.ghl = (ctx.ghlKey && ctx.ghlLocation) ? safe_(function () { return syncGhl_(ctx, batch); }) : { ok: true, off: true, msg: 'not on this mailbox' };
     } else { res.gmail = rebuilt; res.ghl = { ok: true, off: true, msg: 'waiting' }; }
@@ -134,14 +136,16 @@ function context_() {
   CFG.leadSubjects.forEach(function (k) { if (!subjects.some(function (x) { return lc_(x) === lc_(k); })) subjects.push(k); });
   var mode = s.leadMode === 'all' ? 'all' : 'subjects';
   if (!p.leadStart) { p.leadStart = String(Date.now() - CFG.backfillDays * 864e5); props.setProperty('leadStart', p.leadStart); }
-  return {
+  var ctx = {
     props: props, p: p, mailbox: mailbox, owner: lc_((mine && mine.person) || mailbox), listed: listed,
     domain: mailbox.split('@')[1], syncKey: mailbox.replace(/[^a-z0-9]/g, '_'),
-    started: Date.now(), leadStart: +p.leadStart, next: {}, diag: { found: 0, unreadable: 0, recent: [] },
-    subjects: subjects, mode: mode, leadSig: 'v5|' + mode + '|' + subjects.map(lc_).sort().join('|'),
+    started: Date.now(), leadStart: +p.leadStart, next: {}, btag: '', diag: { found: 0, unreadable: 0, recent: [] }, diagSeen: {},
+    subjects: subjects, mode: mode, leadSig: 'v6|' + mode + '|' + subjects.map(lc_).sort().join('|'),
     ghlKey: (p.GHL_KEY || '').trim(), ghlLocation: (p.GHL_LOCATION_ID || '').trim(), aiKey: (p.ANTHROPIC_KEY || '').trim(), aiLeft: CFG.aiPerRun,
     ignore: (p.IGNORE || '').split(/[\s,;]+/).concat(Array.isArray(s.notLeads) ? s.notLeads : []).map(lc_).filter(String)
   };
+  ctx.btag = mailbox + '#' + hash_(ctx.leadSig); // "this mailbox has looked back for this lead" (per lead rules version)
+  return ctx;
 }
 
 function outOfTime_(ctx) { return Date.now() - ctx.started > CFG.maxRunMs; }
@@ -158,25 +162,52 @@ function rebuild_(ctx) {
     if (d.data.status && d.data.status !== 'active') return; // a rep decided this lead's status: keep it
     if (!fsQueryIds_('salesEvents', 'leadKey', d.id).length) { fsCommit_([{ delete: docName_('salesLeads/' + d.id) }]); gone++; }
   });
-  ['gmailSince', 'ghlSince', 'ghlContactsSince'].forEach(function (k) { delete ctx.p[k]; ctx.props.deleteProperty(k); });
+  ['gmailSince', 'ghlSince', 'ghlContactsSince', 'historyOffset', 'historyDone'].forEach(function (k) { delete ctx.p[k]; ctx.props.deleteProperty(k); });
   ctx.props.setProperty('leadSig', ctx.leadSig);
   return { ok: true, msg: ids.length ? 'rebuilt with the current lead rules (' + gone + ' old contacts removed)' : '' };
 }
 
 // ----- leads added by hand in the dashboard -----
-/** Emails this mailbox already exchanged with a lead someone added by hand (once per lead per mailbox). */
-function backfillManual_(ctx, batch) {
+function ranFor_(ctx, ms) { return Date.now() - ctx.started > ms; }
+
+/** Every lead email ever received (not just the last 30 days), a page at a time until done. */
+function historyLeads_(ctx, batch) {
+  if (ctx.p.historyDone === ctx.leadSig) return { ok: true, msg: '' };
   var mine = {}; mine[ctx.mailbox] = 1;
   GmailApp.getAliases().forEach(function (a) { mine[lc_(a)] = 1; });
-  var todo = fsQuery_('salesLeads', 'manual', true).filter(function (d) { return (d.data.backfillDone || []).indexOf(ctx.mailbox) < 0; }).slice(0, 15);
+  var q = '(' + ctx.subjects.map(function (k) { return 'subject:"' + k.replace(/"/g, '') + '"'; }).join(' OR ') + ') -in:chats -in:spam -in:trash -in:drafts';
+  var off = +ctx.p.historyOffset || 0, n = 0, done = false;
+  while (!ranFor_(ctx, 150e3)) {
+    var threads = GmailApp.search(q, off, 50);
+    threads.forEach(function (th) {
+      var msgs = th.getMessages(), threadStart = msgs[0].getDate().getTime();
+      // the lead email and everything else in its conversation (replies to the client in the same thread)
+      if (!msgs.some(function (m) { return leadSource_(ctx, m.getSubject()) !== null; })) return;
+      msgs.forEach(function (m) { if (!m.isDraft() && gmailMessage_(ctx, batch, mine, m, threadStart)) n++; });
+    });
+    off += threads.length;
+    if (threads.length < 50) { done = true; break; }
+  }
+  ctx.next.historyOffset = off;
+  if (done) ctx.next.historyDone = ctx.leadSig;
+  return { ok: true, msg: done ? 'all lead emails read (' + off + ' conversations)' : 'reading all past lead emails: ' + off + ' conversations so far' };
+}
+
+/** Each lead's whole conversation in this mailbox (any age) and in GoHighLevel: once per lead per mailbox. */
+function backfillLeads_(ctx, batch) {
+  var mine = {}; mine[ctx.mailbox] = 1;
+  GmailApp.getAliases().forEach(function (a) { mine[lc_(a)] = 1; });
+  var todo = fsQuery_('salesLeads', null, null, ['backfillDone', 'email', 'phone', 'status']).filter(function (d) {
+    return (d.data.backfillDone || []).indexOf(ctx.btag) < 0 && d.data.status !== 'notlead';
+  }).slice(0, 25);
   var n = 0; ctx.backfilled = [];
   todo.forEach(function (d) {
-    if (outOfTime_(ctx)) return;
+    if (ranFor_(ctx, 210e3)) return;
     var email = lc_(d.data.email);
     if (email && !ignoredKey_(ctx, email)) {
-      GmailApp.search('(from:' + email + ' OR to:' + email + ' OR cc:' + email + ') newer_than:180d -in:chats -in:spam -in:trash -in:drafts', 0, 50).forEach(function (th) {
+      GmailApp.search('(from:' + email + ' OR to:' + email + ' OR cc:' + email + ') -in:chats -in:spam -in:trash -in:drafts', 0, 100).forEach(function (th) {
         th.getMessages().forEach(function (m) {
-          if (m.isDraft()) return;
+          if (m.isDraft() || leadSource_(ctx, m.getSubject()) !== null) return; // lead emails are handled by the history pass
           var from = addr_(m.getFrom()), at = m.getDate().toISOString(), subject = String(m.getSubject() || '').slice(0, 150);
           var base = { id: 'gm_' + m.getId(), key: d.id, at: at, channel: 'gmail', auto: false, subject: subject, mailbox: ctx.mailbox, snippet: snippet_(m.getPlainBody()) };
           if (from.email === email) { addEvent_(batch, ext_(base, { dir: 'in', kind: 'email', via: 'Gmail' }), {}); n++; }
@@ -184,14 +215,25 @@ function backfillManual_(ctx, batch) {
         });
       });
     }
+    // GoHighLevel: the contact's whole SMS/email history (best effort)
+    if (ctx.ghlKey && ctx.ghlLocation && (email || d.data.phone)) {
+      try {
+        var loc = encodeURIComponent(ctx.ghlLocation);
+        var dup = ghl_(ctx, 'get', '/contacts/search/duplicate?locationId=' + loc + (email ? '&email=' + encodeURIComponent(email) : '&number=' + encodeURIComponent(phoneKey_(d.data.phone))));
+        var cid = dup && dup.contact && dup.contact.id;
+        if (cid) (ghl_(ctx, 'get', '/conversations/search?locationId=' + loc + '&contactId=' + encodeURIComponent(cid)).conversations || []).forEach(function (cv) {
+          n += ghlMessages_(ctx, batch, cv.id, { key: d.id }, 0);
+        });
+      } catch (e) { log_('GoHighLevel history skipped for ' + d.id + ': ' + e.message); }
+    }
     ctx.backfilled.push(d.id);
   });
-  return { ok: true, msg: ctx.backfilled.length ? 'looked back for ' + ctx.backfilled.length + ' added leads (' + n + ' emails)' : '' };
+  return { ok: true, msg: ctx.backfilled.length ? 'full history for ' + ctx.backfilled.length + ' leads (' + n + ' messages)' : '' };
 }
 function markBackfilled_(ctx) {
   fsCommit_(ctx.backfilled.map(function (k) {
     return { update: { name: docName_('salesLeads/' + k), fields: {} }, updateMask: { fieldPaths: [] }, currentDocument: { exists: true },
-      updateTransforms: [{ fieldPath: 'backfillDone', appendMissingElements: { values: [{ stringValue: ctx.mailbox }] } }] };
+      updateTransforms: [{ fieldPath: 'backfillDone', appendMissingElements: { values: [{ stringValue: ctx.btag }] } }] };
   }));
 }
 
@@ -259,7 +301,6 @@ function syncGmail_(ctx, batch) {
 /** "New lead from Meta!" → "Meta". Returns null when the subject isn't a lead email. */
 function leadSource_(ctx, subject) {
   var s = String(subject || '');
-  if (/^\s*(re|fw|fwd)\s*:/i.test(s)) return null; // a reply about a lead is not a new lead
   for (var i = 0; i < ctx.subjects.length; i++) {
     var k = ctx.subjects[i], at = s.toLowerCase().indexOf(k.toLowerCase());
     if (at < 0) continue;
@@ -276,12 +317,17 @@ function gmailMessage_(ctx, batch, mine, m, threadStart) {
   var src = leadSource_(ctx, subject);
   if (src !== null) {
     var lead = parseLead_(ctx, mine, m.getPlainBody(), m.getReplyTo());
-    lead.source = src;
     var key = lead.email || phoneKey_(lead.phone);
-    ctx.diag.found++;
-    if (!key) { ctx.diag.unreadable++; key = 'gmail-' + m.getId(); lead.name = lead.name || 'Lead (details not found in the email)'; }
-    if (ctx.diag.recent.length < 8) ctx.diag.recent.push(at.slice(0, 16) + ' · ' + subject.slice(0, 60) + (lead.email || lead.phone ? '' : ' · no email/phone found'));
-    addEvent_(batch, ext_(base, { id: 'gm_' + m.getId(), key: key, dir: 'in', kind: 'form', via: src, details: lead.details, creates: true }), lead);
+    if (!key && /^\s*(re|fw|fwd|aw)\s*:/i.test(subject)) return false; // a reply/forward without the form isn't a new lead
+    // source: the form's "Source" field (facebook, google…), else the subject ("New lead from Meta"), else the campaign
+    var fromSubject = ctx.subjects.some(function (k) { return lc_(k) === lc_(src); }) ? '' : src;
+    lead.source = cap_(lead.sourceField) || fromSubject || lead.campaign || 'Lead email';
+    src = lead.source;
+    var firstTime = !ctx.diagSeen[m.getId()]; ctx.diagSeen[m.getId()] = 1;
+    if (firstTime) ctx.diag.found++;
+    if (!key) { if (firstTime) ctx.diag.unreadable++; key = 'gmail-' + m.getId(); lead.name = lead.name || 'Lead (details not found in the email)'; }
+    if (firstTime && ctx.diag.recent.length < 8) ctx.diag.recent.push(at.slice(0, 16) + ' · ' + subject.slice(0, 60) + (lead.email || lead.phone ? '' : ' · no email/phone found'));
+    addEvent_(batch, ext_(base, { id: 'gm_' + m.getId(), key: key, dir: 'in', kind: 'form', via: src, campaign: lead.campaign || '', details: lead.details, creates: true }), lead);
     return true;
   }
   // 2) sent from this mailbox: a follow-up to the (first outside) recipient
@@ -363,7 +409,9 @@ var LABELS = {
   name: /^((full|your|contact|client|customer|lead)\s*)?name$/i,
   email: /^((your|contact|client|customer|lead)\s*)?e-?mail(\s*address)?$/i,
   phone: /^((your|contact|client|customer|lead)\s*)?(phone(\s*number)?|mobile(\s*number)?|cell(\s*phone)?|tel(ephone)?|whatsapp)$/i,
-  company: /^(company(\s*name)?|business(\s*name)?|organi[sz]ation|school|employer)$/i
+  company: /^(company(\s*name)?|business(\s*name)?|organi[sz]ation|school|employer)$/i,
+  source: /^((lead|traffic)\s*)?source$|^platform$|^utm[_ ]?source$/i,
+  campaign: /^(campaign(\s*name)?|ad(\s*name)?|form(\s*name)?|utm[_ ]?campaign)$/i
 };
 /** Reads "Label: value" (or "Label" then the value on the next line) pairs from a lead email. */
 function parseLead_(ctx, mine, body, replyTo) {
@@ -387,9 +435,16 @@ function parseLead_(ctx, mine, body, replyTo) {
     else if (LABELS.email.test(k)) c.email = c.email || lc_((v.match(/[^\s<>,;"]+@[^\s<>,;"]+\.[a-z]{2,}/i) || [''])[0]);
     else if (LABELS.phone.test(k)) c.phone = c.phone || (v.match(/[+(\d][\d\s().-]{6,}/) || [''])[0].trim();
     else if (LABELS.company.test(k)) c.company = c.company || v;
-    else if (!/^(date|time|sent|from|to|subject|cc|page|url|ip|user agent|submitted|form|source)$/i.test(k)) extra.push(k + ': ' + v);
+    else {
+      if (LABELS.source.test(k)) c.sourceField = c.sourceField || v.slice(0, 60);
+      if (LABELS.campaign.test(k)) c.campaign = c.campaign || v.slice(0, 80);
+      if (!/^(date|time|sent|from|to|subject|cc|page|url|ip|user agent|submitted)$/i.test(k)) extra.push(k + ': ' + v);
+    }
   });
   if (!c.name && (first || last)) c.name = (first + ' ' + last).trim();
+  // "A new lead comes from Holiday Campaigns" → campaign
+  if (!c.campaign) { var cm = body.match(/new lead\s+(?:comes?|came|has come|is)?\s*from\s+([^.!\n]{2,80})/i); if (cm) c.campaign = cm[1].trim(); }
+  if (c.campaign && !extra.some(function (x) { return /^campaign/i.test(x); })) extra.unshift('Campaign: ' + c.campaign);
   var bad = function (e) { return !e || mine[e] || AUTO_RE.test(e) || skipAddr_(ctx, e); };
   if (bad(c.email)) c.email = '';
   var rt = addrs_(replyTo || '')[0];
@@ -556,6 +611,7 @@ function save_(ctx, batch) {
       var doc = { owner: ctx.owner, mailbox: e.mailbox || ctx.mailbox, leadKey: k, at: e.at, channel: e.channel, dir: e.dir, kind: e.kind, auto: !!e.auto,
         firstContact: !!e.firstContact, subject: e.subject || '', via: e.via || '', snippet: e.snippet || '' };
       if (e.details) doc.details = e.details;
+      if (e.campaign) doc.campaign = e.campaign;
       if (e.candidate) doc.candidate = true;
       if (e.before) doc.before = true;
       writes.push({ update: { name: docName_('salesEvents/' + e.id), fields: toFs_(doc).mapValue.fields } });
@@ -609,6 +665,7 @@ function rollup_(ctx, base, info, oldEvents, newEvents) {
   var start = regAt || firstIn || '';
   lead.source = (form && form.via) || lead.source || info.source || '';
   lead.details = (form && form.details) || lead.details || '';
+  lead.campaign = (form && form.campaign) || lead.campaign || '';
   lead.registeredAt = regAt || '';
   lead.firstInAt = start;                 // the lead "came in" (lead email, form, or first message)
   lead.firstOutAt = firstOut || '';       // first email/SMS sent by hand
@@ -759,6 +816,8 @@ function fromFs_(v) {
 
 // ======================= small helpers =======================
 function lc_(s) { return String(s || '').trim().toLowerCase(); }
+function cap_(s) { s = String(s || '').trim(); return s ? s.charAt(0).toUpperCase() + s.slice(1) : ''; }
+function hash_(s) { var h = 0; s = String(s); for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return (h >>> 0).toString(36); }
 function ext_(a, b) { var o = {}; [a, b].forEach(function (x) { Object.keys(x).forEach(function (k) { o[k] = x[k]; }); }); return o; }
 function obj_(k, v) { var o = {}; o[k] = v; return o; }
 function addr_(s) {

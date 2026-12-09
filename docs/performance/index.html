@@ -505,6 +505,8 @@ const scheduleText=()=>{const d=SET.followupDays;return `Day ${d.join(", ")}, th
 function nextStep(l){
   const st=leadState(l),ls=leadStatus(l);
   if(["won","lost","optout","notlead"].includes(st))return {kind:"closed",label:STATE_LABEL[st]||st};
+  // full history: open leads with no activity for 45+ days are listed as inactive, not as to-dos
+  if(st==="active"){const la=[leadDate(l),l.lastInAt,l.lastOutAt].filter(Boolean).sort().pop();if(la&&Date.now()-new Date(la)>45*864e5)return {kind:"inactive",since:la}}
   // a client who writes in must be answered, even when follow-up reminders are paused or not needed
   if(l.needsReply)return {kind:"reply",first:!l.firstOutAt,since:l.lastInAt,late:Math.max(0,daysBetween(l.lastInAt,new Date())),sort:new Date(l.lastInAt)-0};
   if(st==="stopped")return {kind:"closed",label:STATE_LABEL.stopped};
@@ -552,8 +554,8 @@ function isAutoMsg(e,regAt){
 }
 function responsesOf(l){
   const reg=leadDate(l),evs=channelsOf(l).evs||[];
-  if(!evs.length)return reg?[{kind:"first",in:reg,out:l.firstOutAt||"",inCh:null,outCh:null}]:[];
   const out=[];let pend=null;
+  if(!evs.length&&reg)out.push({kind:"first",in:reg,out:l.firstOutAt||"",inCh:null,outCh:null});
   evs.forEach(e=>{
     if(e.dir==="in"){if(!pend)pend={kind:e.kind==="form"?"first":"reply",in:e.at,inCh:e.kind==="form"?null:chOf(e)}}
     else if(e.dir==="out"&&!isAutoMsg(e,reg)&&pend){out.push(Object.assign(pend,{out:e.at,outCh:chOf(e)}));pend=null}
@@ -570,6 +572,7 @@ function stepPill(x){
   if(x.kind==="closed")return `<span class="pill ${x.label==="Won"?"good":""}">${esc(x.label)}</span>`;
   if(x.kind==="reply")return `<span class="pill crit">${x.first?"First response needed":"Client is waiting for a reply"}${x.late?` · ${plural(x.late,"day")}`:""}</span>`;
   if(x.kind==="paused")return `<span class="pill">Paused${x.until?` until ${shortD(x.until+"T12:00")}`:""}</span>`;
+  if(x.kind==="inactive")return `<span class="pill">Inactive since ${esc(fmtDay(x.since))}</span>`;
   if(x.kind==="followup"&&x.checkin)return `<span class="pill warn">Check in: pause ended ${shortD(x.due)}</span>`;
   if(x.kind==="followup"){
     if(x.late>0)return `<span class="pill warn">Follow-up ${x.n} reminder · ${plural(x.late,"day")} past</span>`;
@@ -633,6 +636,7 @@ function statusCell(l){
     return `<span class="pill crit">${x.first?"New lead: reply needed":"Client replied: answer"}</span><small class="${late?"late":""}">waiting ${hours(ms)}${late?" · late":""}</small>`}
   if(x.kind==="followup")return `<span class="pill warn">${x.checkin?"Check in":"Follow-up due"}</span><small>optional</small>`;
   if(x.kind==="paused")return `<span class="pill">Paused${x.until?` until ${esc(fmtDay(x.until+"T12:00"))}`:""}</span>`;
+  if(x.kind==="inactive")return `<span class="pill">Inactive</span><small>no activity since ${esc(fmtDay(x.since))}</small>`;
   if(x.kind==="closed")return `<span class="pill ${x.label==="Won"?"good":""}">${esc(x.label)}</span>`;
   return '<span class="pill info">Waiting for client</span>';
 }
@@ -664,7 +668,7 @@ function renderSales(){
         ${list.map(({l})=>{const c=channelsOf(l),fr=responsesOf(l).find(r=>r.kind==="first");
           const lastOutAt=c.lastOutAt||l.lastOutAt,lastOutCh=c.lastOut||(l.lastOutVia==="SMS"?"SMS":"");
           return `<tr class="click" data-lead="${esc(l._id)}">
-          <td><b>${esc(leadName(l))}</b><small>${esc(l.source||"")}${FULL&&l.owner?` · ${esc(first(l.owner))}`:""}</small></td>
+          <td><b>${esc(leadName(l))}</b><small>${esc(l.source||"")}${l.campaign?` · ${esc(l.campaign)}`:""}${FULL&&l.owner?` · ${esc(first(l.owner))}`:""}</small></td>
           <td>${leadDate(l)?when2(leadDate(l)):'<span class="hint">earlier</span>'}</td>
           <td>${fr&&fr.out?`${when2(fr.out)}<small>${esc(chShort(fr.outCh)||"")}${fr.outCh?" · ":""}${fr.onTime?'<span class="good">on time</span>':'<span class="late">late</span>'} (${hours(fr.ms)})</small>`:fr?`<span class="${fr.onTime===false?"late":"hint"}">Not yet</span>`:'<span class="hint">—</span>'}</td>
           <td>${lastOutAt?`${when2(lastOutAt)}<small>${esc(chShort(lastOutCh))}${lastOutCh?" · ":""}${plural(+l.followups||0,"message")} sent</small>`:'<span class="hint">None</span>'}</td>
@@ -676,7 +680,9 @@ function renderSales(){
 // a short summary of the conversation so far (the AI one from the helper when it's switched on)
 function autoSummary(l,ev){
   const rep=first(l.owner)||"We",ins=ev.filter(x=>x.dir==="in"&&x.kind!=="form"),lastIn=ins[ins.length-1];
-  const wants=String(l.details||"").split("\n").map(x=>x.replace(/^[^:]{1,40}:\s*/,"").trim()).filter(Boolean)[0];
+  // what they asked for: the form answers, without campaign/source/country lines
+  const wants=String(l.details||"").split("\n").filter(x=>!/^(campaign|source|lead source|lead country|country|platform)\s*:/i.test(x.trim()))
+    .map(x=>x.replace(/^[^:]{1,40}:\s*/,"").trim()).filter(Boolean).slice(0,3).join(" · ");
   const s=[];
   s.push(l.registeredAt?`Registered ${shortD(l.registeredAt)} via ${l.source||"a lead email"}.`:leadDate(l)?`First wrote ${shortD(leadDate(l))}.`:"Existing contact (wrote before tracking began).");
   if(wants)s.push(`Asked about: ${wants.slice(0,140)}.`);
@@ -695,7 +701,7 @@ async function openLead(id){
   const w=l.firstOutAt&&leadDate(l)?new Date(l.firstOutAt)-new Date(leadDate(l)):null;
   const f=(k,v)=>`<label class="ap-field"><span>${k}</span><div class="ro">${v}</div></label>`;
   const close=drawer(esc(leadName(l)),`<div class="fg">
-      ${f("Email",esc(l.email||"—"))}${f("Phone",esc(l.phone||"—"))}${f("Company",esc(l.company||"—"))}${f("Source",esc(l.source||"Email"))}
+      ${f("Email",esc(l.email||"—"))}${f("Phone",esc(l.phone||"—"))}${f("Company",esc(l.company||"—"))}${f("Source",esc(l.source||"Email")+(l.campaign?`<br><small class="hint">Campaign: ${esc(l.campaign)}</small>`:""))}
       ${f("Registered",l.registeredAt?fmtDT(l.registeredAt):leadDate(l)?fmtDT(leadDate(l)):"Existing contact (before tracking began)")}
       ${(()=>{const fr=responsesOf(l).find(r=>r.kind==="first");return f("First response",fr&&fr.out?`${fmtDT(fr.out)} (${respText(fr)})`:fr?respText(fr):'<span class="hint">—</span>')})()}
       ${f("Last email sent",l.lastOutAt?`${fmtDT(l.lastOutAt)}${l.lastOutVia?` · ${esc(l.lastOutVia)}`:""}`:"—")}
@@ -849,7 +855,7 @@ function renderSettings(){
         <span class="lbl">Who counts as a lead</span>
         <label style="display:flex;gap:8px;align-items:flex-start;margin:6px 0"><input type="radio" name="s-mode" value="subjects"${draft.leadMode!=="all"?" checked":""}><span>Only lead emails (and leads added by hand) <span class="hint">(recommended: suppliers, phone numbers and other mail are ignored)</span></span></label>
         <label style="display:flex;gap:8px;align-items:flex-start;margin:6px 0"><input type="radio" name="s-mode" value="all"${draft.leadMode==="all"?" checked":""}><span>Also anyone new who emails the mailbox</span></label>
-        <p class="hint" style="margin:4px 0 0">Changing these rebuilds the sales data from the last 30 days on the next sync.</p></div>
+        <p class="hint" style="margin:4px 0 0">"New lead" is always included: any subject containing it counts, with anything before or after. Changing these rebuilds the sales data (all lead emails, full history) over the next syncs.</p></div>
       <div><span class="lbl">Follow-up schedule</span><p class="hint" style="margin:2px 0 8px">Days on which a follow-up is due. Day 1 is the day the lead registered; a reply from the client restarts the schedule.</p>
         <label class="ap-field"><span>Days</span><input id="s-days" value="${esc(draft.followupDays.join(", "))}"></label>
         <label class="ap-field" style="margin-top:8px"><span>After the last day, every … days</span><input id="s-then" type="number" min="1" value="${esc(draft.followupThen)}"></label></div>
@@ -991,8 +997,7 @@ const since=(()=>{const d=new Date();d.setDate(d.getDate()-120);return dayKey(d)
 },onErr);
 // sales tracking (written only by the connector): managers see all, the mailbox owner sees their own
 (FULL?db.collection("salesLeads"):db.collection("salesLeads").where("owner","==",me)).onSnapshot(snap=>{RAW_LEADS=snap.docs.map(d=>Object.assign({},d.data(),{_id:d.id}));applyNotLeads();refresh()},()=>{});
-const evSince=(()=>{const d=new Date();d.setDate(d.getDate()-120);return d.toISOString()})();
-(FULL?db.collection("salesEvents").where("at",">=",evSince):db.collection("salesEvents").where("owner","==",me)).onSnapshot(snap=>{RAW_EVENTS=snap.docs.map(d=>d.data());applyNotLeads();refresh()},()=>{});
+(FULL?db.collection("salesEvents"):db.collection("salesEvents").where("owner","==",me)).onSnapshot(snap=>{RAW_EVENTS=snap.docs.map(d=>d.data());applyNotLeads();refresh()},()=>{});
 $("#page").hidden=false;render();
 });
 </script>
