@@ -14,7 +14,7 @@ const TOOLS=[
   // defaultLevel = the level members get when nobody set one on Team & Access ("limited" = their own records)
   {k:"performance",l:"Team Performance",href:"performance/",desc:"Log your daily work and see your results; managers see every department, plus sales from Gmail and GoHighLevel.",ready:true,defaultLevel:"limited"},
   // everyone:true = every active team member can use it; it has no access setting on the Team & Access page
-  {k:"pricing",l:"Price Calculator",href:"price-calculator/",desc:"Price an order from net costs: 40% margin on unit and run charges, 20% on setup, shipping at cost.",ready:true,everyone:true},
+  {k:"pricing",l:"Price Calculator",href:"price-calculator/",desc:"Price an order from net costs or coded prices (P/A to X/I), in CAD or USD. Final prices in CAD.",ready:true,everyone:true},
   {k:"handbook",l:"Handbook",href:"handbook/",desc:"How the dashboard works, how to change it, move it to your own website, or rebuild it.",ready:true,readOnly:true},
 ];
 const LEVELS={none:"No access",limited:"Limited",full:"Full"};

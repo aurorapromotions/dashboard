@@ -12,75 +12,210 @@
 <script src="assets/core.js"></script>
 </head><body>
 <style>
+/* Home: "Today" cards (what needs attention), then one snapshot card per tool with numbers and a small chart,
+   then the tools without data. Snapshots are kept for 30 minutes in this browser, so going back and forth
+   to Home doesn't re-read the database (the free plan allows 50,000 reads a day). */
+:root{--c1:#625f8f;--c2:#2a78d6;--c3:#1baf7a;--c4:#eda100;--c5:#e34948;--c6:#b4b7c4;--grid:#ececf2}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--c1:#aeacd2;--c2:#3987e5;--c3:#199e70;--c4:#c98500;--c5:#e66767;--c6:#5d6166;--grid:#2c2f30}}
+:root[data-theme="dark"]{--c1:#aeacd2;--c2:#3987e5;--c3:#199e70;--c4:#c98500;--c5:#e66767;--c6:#5d6166;--grid:#2c2f30}
 .today{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px;margin-top:18px}
 .today a{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:14px 16px;color:var(--ink);text-decoration:none;display:flex;flex-direction:column;gap:2px}
 .today a:hover{border-color:var(--accent)}
-.today .l{font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.today .l,.snap .k{font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
 .today .v{font-size:26px;font-weight:700;line-height:1.2}
-.today .v.late{color:var(--crit)}
+.today .v.late,.snap .v.late{color:var(--crit)}
 .today .s{font-size:12px;color:var(--ink-2)}
-.ap-h2{font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:26px 0 0}
+.ap-h2{font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:26px 0 0;display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.ap-h2 small{font-size:12px;letter-spacing:0;text-transform:none;font-weight:400}
+.ap-h2 button{font:inherit;font-size:12px;letter-spacing:0;text-transform:none;border:0;background:none;color:var(--accent);cursor:pointer;padding:0;text-decoration:underline}
+.snaps{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,400px),1fr));gap:14px;margin-top:10px}
+.snap{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:16px 18px;color:var(--ink);text-decoration:none;display:flex;flex-direction:column;gap:12px;min-width:0}
+a.snap:hover{border-color:var(--accent)}
+.snap .hd{display:flex;align-items:center;gap:8px}
+.snap h2{font-size:17px;margin:0;font-family:var(--f-display);flex:1}
+.snap .go{font-size:13px;color:var(--accent);font-weight:600;white-space:nowrap}
+.snap .nums{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.snap .v{font-size:22px;font-weight:700;line-height:1.2;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.snap .s{font-size:12px;color:var(--ink-2)}
+.snap .up{color:var(--good-ink)}.snap .down{color:var(--crit)}
+.snap .ct{font-size:12px;color:var(--muted);margin:0 0 4px}
+.snap .empty{color:var(--muted);font-size:13px;padding:18px 0;text-align:center}
+.chart svg{display:block;width:100%;height:auto;overflow:visible}
+.chart text{fill:var(--muted);font-size:11px;font-family:var(--f-body)}
+.chart .vl{fill:var(--ink-2);font-weight:600}
+.legend{display:flex;gap:12px;flex-wrap:wrap;font-size:12px;color:var(--ink-2);margin-top:6px}
+.legend i{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:5px;vertical-align:0}
+.stack{display:flex;height:14px;border-radius:7px;overflow:hidden;background:var(--grid)}
+.stack span{display:block;height:100%}
+.loading{color:var(--muted);font-size:13px;padding:30px 0;text-align:center}
 </style>
 <main class="ap-wrap" id="home" hidden>
   <h1 class="ap-h1" id="hello"></h1>
   <p class="ap-muted" style="margin:0" id="today-sub">Here's what needs your attention.</p>
   <div class="today" id="today"></div>
-  <h2 class="ap-h2">Tools</h2>
+  <h2 class="ap-h2" id="snap-h" hidden>Snapshots <small id="snap-at"></small></h2>
+  <div class="snaps" id="snaps"></div>
+  <h2 class="ap-h2" id="tiles-h">More tools</h2>
   <div class="ap-tiles" id="tiles" style="margin-top:10px"></div>
 </main>
 <script>
 APP.ready.then(()=>{
-  const esc=APP.esc,m=APP.member,db=APP.fs,lv=k=>APP.level(k),NAME=m.name||m.email;
-  document.getElementById("hello").textContent="Hello, "+(m.name||m.email).split(/[\s(]/)[0];
-  const tiles=APP.TOOLS.filter(t=>APP.isAdmin||APP.level(t.k)!=="none").map(t=>{
-    const lv=APP.level(t.k);
-    const badge=t.ready?`<span class="ap-pill ${lv}">${t.everyone?"Everyone":t.readOnly?"Read":lv==="full"?"Full access":"Limited access"}</span>`:`<span class="ap-pill">Coming soon</span>`;
+  const esc=APP.esc,m=APP.member,db=APP.fs,lv=k=>APP.level(k),NAME=m.name||m.email,$=id=>document.getElementById(id);
+  $("hello").textContent="Hello, "+(m.name||m.email).split(/[\s(]/)[0];
+  const TOOL=k=>APP.TOOLS.find(t=>t.k===k),href=k=>APP.toolHref(TOOL(k));
+  // tools with a snapshot below; the rest are plain tiles
+  const SNAP_TOOLS=["sales","performance","projects","clients","acceptance"].filter(k=>TOOL(k)&&TOOL(k).ready&&(APP.isAdmin||lv(k)!=="none"));
+  const tiles=APP.TOOLS.filter(t=>!SNAP_TOOLS.includes(t.k)&&(APP.isAdmin||lv(t.k)!=="none")).map(t=>{
+    const l=lv(t.k);
+    const badge=t.ready?`<span class="ap-pill ${l}">${t.everyone?"Everyone":t.readOnly?"Read":l==="full"?"Full access":"Limited access"}</span>`:`<span class="ap-pill">Coming soon</span>`;
     return t.ready?`<a class="ap-tile" href="${APP.toolHref(t)}"><h2>${esc(t.l)}</h2><p>${esc(t.desc)}</p>${badge}</a>`
                   :`<div class="ap-tile soon"><h2>${esc(t.l)}</h2><p>${esc(t.desc)}</p>${badge}</div>`;
   });
-  if(APP.isAdmin)tiles.push(`<a class="ap-tile" href="team/"><h2>Team &amp; Access</h2><p>Add admins and team members, set their login and which tools they can use.</p><span class="ap-pill admin">Admins only</span></a>`);
-  document.getElementById("tiles").innerHTML=tiles.join("")||`<p class="ap-muted">You don't have access to any tools yet. Ask an admin.</p>`;
-  document.getElementById("home").hidden=false;
+  if(APP.isAdmin||APP.isManager)tiles.push(`<a class="ap-tile" href="team/"><h2>Team &amp; Access</h2><p>Add team members, set their login and which tools they can use.</p><span class="ap-pill admin">${APP.isAdmin?"Admins only":"Managers"}</span></a>`);
+  $("tiles").innerHTML=tiles.join("");$("tiles-h").hidden=!tiles.length;
+  if(!tiles.length&&!SNAP_TOOLS.length)$("tiles").innerHTML=`<p class="ap-muted">You don't have access to any tools yet. Ask an admin.</p>`;
+  $("home").hidden=false;
 
-  // "Today": one card per tool the person uses, each linking into that tool
-  const TODAY=new Date().toLocaleDateString("en-CA"),MONTH=TODAY.slice(0,7);
+  // ---------- helpers ----------
+  const TODAY=new Date().toLocaleDateString("en-CA"),MONTH=TODAY.slice(0,7),YEAR=TODAY.slice(0,4);
   const money=v=>new Intl.NumberFormat("en-CA",{style:"currency",currency:"CAD",maximumFractionDigits:0}).format(Math.round(v||0));
-  const cards={};
-  const paint=()=>{const order=["sales","follow","tasks","log","season"];const html=order.filter(k=>cards[k]).map(k=>cards[k]).join("");
-    document.getElementById("today").innerHTML=html;document.getElementById("today-sub").hidden=!html};
-  const card=(k,href,l,v,s,late)=>{cards[k]=`<a href="${href}"><span class="l">${esc(l)}</span><span class="v${late?" late":""}">${esc(v)}</span><span class="s">${esc(s)}</span></a>`;paint()};
-  if(lv("sales")!=="none"){
-    Promise.all([db.doc("settings/config").get().catch(()=>null),(lv("sales")==="full"?db.collection("orders"):db.collection("orders").where("salesRep","==",NAME)).get()]).then(([cfg,snap])=>{
+  const compact=v=>Math.abs(v)>=1e6?"$"+(v/1e6).toFixed(1).replace(/\.0$/,"")+"M":Math.abs(v)>=1e3?"$"+(v/1e3).toFixed(v>=1e4?0:1).replace(/\.0$/,"")+"k":"$"+Math.round(v);
+  const plural=(n,w)=>`${n} ${w}${n===1?"":"s"}`;
+  const dayAdd=(d,n)=>{const x=new Date(d+"T12:00");x.setDate(x.getDate()+n);return x.toLocaleDateString("en-CA")};
+  const monthsBack=n=>{const out=[],d=new Date(+YEAR,+MONTH.slice(5)-1,15);for(let i=n-1;i>=0;i--){const x=new Date(d);x.setMonth(d.getMonth()-i);out.push(x.toLocaleDateString("en-CA").slice(0,7))}return out};
+  const mLabel=k=>new Date(k+"-15T12:00").toLocaleDateString("en-CA",{month:"short"});
+  const dLabel=k=>new Date(k+"T12:00").toLocaleDateString("en-CA",{day:"numeric"});
+  const niceMax=v=>{if(v<=0)return 1;const p=Math.pow(10,Math.floor(Math.log10(v))),n=v/p;return (n<=1?1:n<=2?2:n<=2.5?2.5:n<=5?5:10)*p};
+  // vertical bars: pts=[{label,v,hi}]
+  function bars(pts,fmt,color){
+    if(pts.every(p=>!p.v))return `<div class="empty">Nothing yet in this period.</div>`;
+    const W=400,H=130,pl=40,pb=18,pt=14,mx=niceMax(Math.max(0,...pts.map(p=>p.v))),ih=H-pt-pb,bw=(W-pl)/pts.length,w=Math.max(3,Math.min(26,bw*.62));
+    const Y=v=>pt+ih*(1-v/mx);let s=`<svg viewBox="0 0 ${W} ${H}" role="img">`;
+    [0,.5,1].forEach(f=>{s+=`<line x1="${pl}" x2="${W}" y1="${Y(mx*f)}" y2="${Y(mx*f)}" stroke="var(--grid)"/><text x="${pl-6}" y="${Y(mx*f)+4}" text-anchor="end">${fmt(mx*f)}</text>`});
+    const every=pts.length>12?2:1;
+    pts.forEach((p,i)=>{const x=pl+bw*i+(bw-w)/2,y=Y(p.v),h=Math.max(0,Y(0)-y);
+      if(h>0)s+=`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="3" fill="${color}" opacity="${p.hi?1:.55}"><title>${esc(p.label)}: ${esc(fmt(p.v))}</title></rect>`;
+      if(i%every===0||p.hi)s+=`<text x="${pl+bw*i+bw/2}" y="${H-4}" text-anchor="middle"${p.hi?' style="fill:var(--ink);font-weight:700"':""}>${esc(p.label)}</text>`;
+      if(p.hi&&p.v)s+=`<text class="vl" x="${pl+bw*i+bw/2}" y="${y-4}" text-anchor="middle">${esc(fmt(p.v))}</text>`});
+    return s+`</svg>`}
+  // horizontal bars: rows=[{label,v,color}]
+  function hbars(rows,fmt){
+    if(!rows.length||rows.every(r=>!r.v))return `<div class="empty">Nothing yet.</div>`;
+    const W=400,rh=24,pl=120,pr=56,H=rows.length*rh,mx=Math.max(...rows.map(r=>r.v))||1;let s=`<svg viewBox="0 0 ${W} ${H}" role="img">`;
+    rows.forEach((r,i)=>{const y=i*rh+5,w=Math.max(2,(W-pl-pr)*Math.max(0,r.v)/mx);
+      s+=`<text x="${pl-8}" y="${y+11}" text-anchor="end" style="fill:var(--ink-2);font-size:12px">${esc(r.label.length>17?r.label.slice(0,16)+"…":r.label)}</text><rect x="${pl}" y="${y}" width="${w}" height="${rh-10}" rx="3" fill="${r.color||"var(--c1)"}"/><text class="vl" x="${pl+w+6}" y="${y+11}">${esc(fmt(r.v))}</text>`});
+    return s+`</svg>`}
+  // one stacked bar with a legend: parts=[{label,v,color}]
+  function stack(parts){const t=parts.reduce((a,p)=>a+p.v,0);if(!t)return `<div class="empty">Nothing yet.</div>`;
+    return `<div class="stack">${parts.filter(p=>p.v).map(p=>`<span style="width:${p.v/t*100}%;background:${p.color}" title="${esc(p.label)}: ${p.v}"></span>`).join("")}</div><div class="legend">${parts.filter(p=>p.v).map(p=>`<span><i style="background:${p.color}"></i>${esc(p.label)} <b>${p.v}</b></span>`).join("")}</div>`}
+  const num=(k,v,s,cls)=>`<div><div class="k">${esc(k)}</div><div class="v ${cls||""}">${esc(v)}</div>${s?`<div class="s">${s}</div>`:""}</div>`;
+  const change=(a,b)=>!b?"":a>=b?`<span class="up">▲ ${Math.round((a-b)/b*100)}%</span> vs last month`:`<span class="down">▼ ${Math.round((b-a)/b*100)}%</span> vs last month`;
+
+  // ---------- what each tool shows (data comes from LOAD, kept in this browser for 30 minutes) ----------
+  const SNAP={},TODAYC={};
+  const TITLES={sales:"Sales Navigator",performance:"Team Performance",projects:"Projects & tasks",clients:"Clients & Seasons",acceptance:"Order Acceptance"};
+  const VIEW={
+    sales:d=>`<div class="nums">${num(d.full?"Sales this month":"Your sales this month",money(d.month),change(d.month,d.last))}${num("Year to date",money(d.ytd),YEAR)}${num("Invoices this month",String(d.inv),d.full?"all reps":"yours")}</div>
+      <div class="chart"><p class="ct">Sales by month (before tax)</p>${bars(d.months.map(x=>({label:mLabel(x.k),v:x.v,hi:x.k===MONTH})),compact,"var(--c2)")}</div>
+      ${d.reps&&d.reps.length>1?`<div class="chart"><p class="ct">Top reps, ${YEAR}</p>${hbars(d.reps.map((r,i)=>({label:r.k,v:r.v,color:["var(--c2)","var(--c3)","var(--c4)","var(--c1)","var(--c6)"][i]})),compact)}</div>`:""}`,
+    performance:d=>`<div class="nums">${num(d.full?"Logged this week":"You logged this week",String(d.week),"activities")}${num("Today",String(d.today),d.full?"whole team":"yours")}${d.leads?num("Leads waiting",String(d.leads.waiting),`for a reply · ${d.leads.newMonth} new this month`,d.leads.waiting?"late":""):num("Last 14 days",String(d.total),"activities")}</div>
+      <div class="chart"><p class="ct">Activity logged, last 14 days</p>${bars(d.days.map(x=>({label:dLabel(x.k),v:x.v,hi:x.k===TODAY})),v=>String(Math.round(v)),"var(--c1)")}</div>
+      ${d.leads?`<div class="chart"><p class="ct">New sales leads per week, last 8 weeks · ${d.leads.open} open</p>${bars(d.leads.weeks.map((v,i)=>({label:i===7?"This week":i===0?"8 wks ago":"",v,hi:i===7})),v=>String(Math.round(v)),"var(--c3)")}</div>`:""}`,
+    projects:d=>`<div class="nums">${num(d.full?"Open tasks":"Your open tasks",String(d.open),d.full?plural(d.projects,"active project"):"")}${num("Late",String(d.late),"past due date",d.late?"late":"")}${num("Done",String(d.done30),"last 30 days")}</div>
+      <div class="chart"><p class="ct">${d.full?"All tasks":"Your tasks"} by status</p>${stack([{label:"To do",v:d.st.todo,color:"var(--c6)"},{label:"In progress",v:d.st.doing,color:"var(--c2)"},{label:"Review",v:d.st.review,color:"var(--c4)"},{label:"Blocked",v:d.st.blocked,color:"var(--c5)"},{label:"Done",v:d.st.done,color:"var(--c3)"}])}</div>`,
+    clients:d=>`<div class="nums">${num("Follow-ups due",String(d.due),"yours, today",d.due?"late":"")}${num("Season",d.season||"—",d.until?`outreach until ${d.until}`:"no outreach right now")}${num("Replied",String(d.st.replied+d.st.quote+d.st.ordered),d.season?"this season":"")}</div>
+      ${d.season?`<div class="chart"><p class="ct">${esc(d.season)} outreach${d.full?"":" (yours)"}</p>${stack([{label:"To contact",v:d.st.todo,color:"var(--c6)"},{label:"Sent",v:d.st.sent,color:"var(--c2)"},{label:"Replied",v:d.st.replied,color:"var(--c3)"},{label:"Quote",v:d.st.quote,color:"var(--c4)"},{label:"Ordered",v:d.st.ordered,color:"var(--c1)"},{label:"Closed",v:d.st.closed,color:"var(--c5)"}])}</div>`:""}`,
+    acceptance:d=>`<div class="nums">${num("Waiting for client",String(d.st.sent),"sent, not accepted")}${num("Accepted",String(d.st.accepted),"payment pending")}${num("Paid this month",String(d.paidMonth),"")}</div>
+      <div class="chart"><p class="ct">Invoices sent for acceptance</p>${stack([{label:"Prepared",v:d.st.draft,color:"var(--c6)"},{label:"Waiting",v:d.st.sent,color:"var(--c2)"},{label:"Accepted",v:d.st.accepted,color:"var(--c4)"},{label:"Paid",v:d.st.paid,color:"var(--c3)"}])}</div>`,
+  };
+  function paint(){
+    $("snap-h").hidden=!SNAP_TOOLS.length;
+    $("snaps").innerHTML=SNAP_TOOLS.map(k=>{const d=SNAP[k];
+      return `<a class="snap" href="${href(k)}"><div class="hd"><h2>${esc(TITLES[k])}</h2><span class="go">Open →</span></div>${d===undefined?'<div class="loading">Loading…</div>':d===null?'<div class="empty">Couldn\'t load this right now.</div>':VIEW[k](d)}</a>`}).join("");
+    const order=["sales","leads","follow","tasks","log","season"],html=order.filter(k=>TODAYC[k]).map(k=>TODAYC[k]).join("");
+    $("today").innerHTML=html;$("today-sub").hidden=!html;
+  }
+  const card=(k,h,l,v,s,late)=>{TODAYC[k]=`<a href="${h}"><span class="l">${esc(l)}</span><span class="v${late?" late":""}">${esc(v)}</span><span class="s">${esc(s)}</span></a>`};
+  function todayCards(){Object.keys(TODAYC).forEach(k=>delete TODAYC[k]);
+    const s=SNAP.sales,p=SNAP.performance,t=SNAP.projects,c=SNAP.clients;
+    if(s)card("sales",href("sales"),s.full?"Sales this month":"Your sales this month",money(s.month),`${plural(s.inv,"invoice")} · before tax`);
+    if(c)card("follow",href("clients"),"Follow-ups due",String(c.due),c.due?"Clients waiting for your follow-up":"Nothing due today",c.due>0);
+    if(c&&c.season)card("season",href("clients"),"Season outreach",c.season,`until ${c.until}`);
+    if(p&&p.inDept)card("log",href("performance"),"Your log today",String(p.mine),p.mine?"Nice, keep it going":"Nothing logged yet today",!p.mine);
+    if(p&&p.leads&&p.leads.waiting)card("leads","performance/?tab=sales","Leads waiting for a reply",String(p.leads.waiting),"Sales leads in Team Performance",true);
+    if(t)card("tasks",href("projects"),"Your open tasks",String(t.mineOpen),t.mineLate?`${t.mineLate} late`:"None late",t.mineLate>0);
+  }
+
+  // ---------- loading (each tool reads only what its numbers need) ----------
+  const LOAD={
+    async sales(){const full=lv("sales")==="full";
+      const [cfg,snap]=await Promise.all([db.doc("settings/config").get().catch(()=>null),(full?db.collection("orders"):db.collection("orders").where("salesRep","==",NAME)).get()]);
       const c=cfg&&cfg.exists?cfg.data():{},q=c.quoteStatus||"Quote",x=c.cancelledStatus||"Cancelled";
-      const ls=snap.docs.map(d=>d.data()).filter(o=>(o.orderDate||"").startsWith(MONTH)&&o.status!==q&&o.status!==x);
-      const inv=new Set(ls.map(o=>String(o.orderNumber||"").toUpperCase()).filter(Boolean)).size;
-      card("sales","sales/",lv("sales")==="full"?"Sales this month":"Your sales this month",money(ls.reduce((s,o)=>s+(+o.customerUnitPrice||0)*(+o.quantity||0),0)),`${inv} invoice${inv===1?"":"s"} · before tax`);
-    }).catch(()=>{});
+      const ok=o=>Array.isArray(c.countStatuses)&&c.countStatuses.length?c.countStatuses.includes(o.status||"Pending"):o.status!==q&&o.status!==x;
+      const ls=snap.docs.map(d=>d.data()).filter(ok),val=o=>(+o.customerUnitPrice||0)*(+o.quantity||0),by={},reps={};
+      ls.forEach(o=>{const k=String(o.orderDate||"").slice(0,7);by[k]=(by[k]||0)+val(o);if(k.startsWith(YEAR)&&full){const r=o.salesRep||"Unassigned";reps[r]=(reps[r]||0)+val(o)}});
+      return {full,month:by[MONTH]||0,last:by[monthsBack(2)[0]]||0,ytd:Object.keys(by).filter(k=>k.startsWith(YEAR)).reduce((a,k)=>a+by[k],0),
+        inv:new Set(ls.filter(o=>String(o.orderDate||"").startsWith(MONTH)).map(o=>String(o.orderNumber||"").toUpperCase()).filter(Boolean)).size,
+        months:monthsBack(12).map(k=>({k,v:by[k]||0})),reps:Object.entries(reps).sort((a,b)=>b[1]-a[1]).slice(0,5).map(([k,v])=>({k,v}))}},
+    async performance(){const full=lv("performance")==="full",from=dayAdd(TODAY,-13);
+      const cfgP=db.doc("settings/performance").get().catch(()=>null);
+      const actP=(full?db.collection("activity").where("date",">=",from):db.collection("activity").where("owner","==",m.email)).get();
+      // sales leads come from the short daily lead list (1–3 documents), never from every lead
+      const salesView=full||(APP.isManager&&APP.myDepts.includes("sales"));
+      const idxP=(salesView?db.collection("salesIndex"):db.collection("salesIndex").where("owner","==",m.email)).get().catch(()=>null);
+      const [cfg,snap,idx]=await Promise.all([cfgP,actP,idxP]);
+      const acts=snap.docs.map(d=>d.data()).filter(a=>a.date>=from&&a.date<=TODAY),q=a=>Math.max(1,Math.round(+a.qty||1)),by={};
+      acts.forEach(a=>{by[a.date]=(by[a.date]||0)+q(a)});
+      const days=[];for(let i=13;i>=0;i--){const k=dayAdd(TODAY,-i);days.push({k,v:by[k]||0})}
+      const wk=dayAdd(TODAY,-6),people=cfg&&cfg.exists?(cfg.data().people||{}):{};
+      let leads=null;
+      if(idx&&!idx.empty){const L=[];idx.docs.forEach(d=>Object.values(d.data().leads||{}).forEach(l=>L.push(l)));
+        const out=new Set(["notlead","review"]),closed=new Set(["won","lost","stopped","optout","notlead","review"]),open=L.filter(l=>!closed.has(l.status));
+        const reg=l=>l.registeredAt||l.firstInAt||"",weeks=Array(8).fill(0),now=Date.now();
+        L.forEach(l=>{const r=reg(l);if(!r||out.has(l.status))return;const w=Math.floor((now-new Date(r))/(7*864e5));if(w>=0&&w<8)weeks[7-w]++});
+        leads={open:open.length,waiting:open.filter(l=>l.needsReply&&l.status!=="paused").length,
+          newMonth:L.filter(l=>reg(l)&&!out.has(l.status)&&new Date(reg(l)).toLocaleDateString("en-CA").startsWith(MONTH)).length,weeks}}
+      return {full,inDept:!!people[m.email],week:acts.filter(a=>a.date>=wk).reduce((s,a)=>s+q(a),0),today:by[TODAY]||0,total:acts.reduce((s,a)=>s+q(a),0),
+        mine:acts.filter(a=>a.owner===m.email&&a.date===TODAY).reduce((s,a)=>s+q(a),0),days,leads}},
+    async projects(){const full=lv("projects")==="full";
+      const [ts,ps]=await Promise.all([(full?db.collection("tasks"):db.collection("tasks").where("team","array-contains",m.email)).get(),
+        full?db.collection("projects").get().catch(()=>null):Promise.resolve(null)]);
+      const all=ts.docs.map(d=>d.data()),vis=full?all:all.filter(t=>t.assignee===m.email),open=vis.filter(t=>t.status!=="done");
+      const st={todo:0,doing:0,review:0,blocked:0,done:0};vis.forEach(t=>{st[t.status in st?t.status:"todo"]++});
+      const late=t=>t.dueDate&&t.dueDate<TODAY&&t.status!=="done",d30=dayAdd(TODAY,-30);
+      const mine=all.filter(t=>t.assignee===m.email&&t.status!=="done");
+      return {full,open:open.length,late:open.filter(late).length,done30:vis.filter(t=>t.status==="done"&&String(t.updatedAt||"").slice(0,10)>=d30).length,st,
+        projects:ps?ps.docs.filter(d=>!/done|complete|cancel/i.test(d.data().status||"")).length:0,mineOpen:mine.length,mineLate:mine.filter(late).length}},
+    async clients(){const full=lv("clients")==="full";
+      const [ss,mineSnap]=await Promise.all([db.collection("seasons").get(),db.collection("outreach").where("owner","==",NAME).get()]);
+      const cur=ss.docs.map(d=>Object.assign({_id:d.id},d.data())).filter(x=>x.outreachStart<=TODAY&&(!x.outreachEnd||x.outreachEnd>=TODAY)).sort((a,b)=>String(a.outreachEnd).localeCompare(String(b.outreachEnd)))[0];
+      const mine=mineSnap.docs.map(d=>d.data());
+      let list=cur?mine.filter(o=>o.seasonId===cur._id):[];
+      if(cur&&full)list=(await db.collection("outreach").where("seasonId","==",cur._id).get()).docs.map(d=>d.data());
+      const st={todo:0,sent:0,replied:0,quote:0,ordered:0,closed:0};list.forEach(o=>{const s=o.status||"todo";st[s in st?s:"closed"]++});
+      return {full,due:mine.filter(o=>o.status==="sent"&&o.nextFollowUp&&o.nextFollowUp<=TODAY).length,season:cur?cur.name:"",
+        until:cur&&cur.outreachEnd?new Date(cur.outreachEnd+"T12:00").toLocaleDateString("en-CA",{month:"short",day:"numeric"}):"",st}},
+    async acceptance(){const full=lv("acceptance")==="full";
+      const s=await (full?db.collection("acceptances"):db.collection("acceptances").where("salesRep","==",NAME)).get();
+      const st={draft:0,sent:0,accepted:0,paid:0};let paidMonth=0;
+      s.docs.forEach(d=>{const a=d.data();if(a.status in st)st[a.status]++;if(a.status==="paid"&&String(a.paidAt||a.updatedAt||"").startsWith(MONTH))paidMonth++});
+      return {full,st,paidMonth}},
+  };
+  const KEY="ap-home-snap:"+m.email,TTL=30*60e3;
+  async function load(force){
+    let cached=null;try{cached=JSON.parse(localStorage.getItem(KEY)||"null")}catch(e){}
+    if(!force&&cached&&Date.now()-cached.at<TTL&&cached.day===TODAY&&SNAP_TOOLS.every(k=>k in cached.data)){Object.assign(SNAP,cached.data);showAt(cached.at);todayCards();paint();return}
+    SNAP_TOOLS.forEach(k=>delete SNAP[k]);paint();$("snap-at").textContent="Updating…";
+    await Promise.all(SNAP_TOOLS.map(k=>LOAD[k]().then(d=>{SNAP[k]=d},e=>{SNAP[k]=null;console.warn(k,e)}).then(()=>{todayCards();paint()})));
+    const at=Date.now();
+    // only keep what loaded fine, so a failed tool is tried again next time
+    if(SNAP_TOOLS.every(k=>SNAP[k]))try{localStorage.setItem(KEY,JSON.stringify({at,day:TODAY,data:SNAP}))}catch(e){}
+    showAt(at);
   }
-  if(lv("clients")!=="none"){
-    db.collection("outreach").where("owner","==",NAME).get().then(s=>{
-      const due=s.docs.map(d=>d.data()).filter(o=>o.status==="sent"&&o.nextFollowUp&&o.nextFollowUp<=TODAY).length;
-      card("follow","clients/","Follow-ups due",String(due),due?"Clients waiting for your follow-up":"Nothing due today",due>0);
-    }).catch(()=>{});
-    db.collection("seasons").get().then(s=>{
-      const now=s.docs.map(d=>d.data()).filter(x=>x.outreachStart<=TODAY&&(!x.outreachEnd||x.outreachEnd>=TODAY)).sort((a,b)=>String(a.outreachEnd).localeCompare(String(b.outreachEnd)));
-      if(now.length)card("season","clients/","Season outreach",now[0].name,`until ${new Date(now[0].outreachEnd+"T12:00").toLocaleDateString("en-CA",{month:"short",day:"numeric"})}`);
-    }).catch(()=>{});
-  }
-  if(lv("performance")!=="none"){
-    // people in a Team Performance department get a daily reminder to log their work
-    Promise.all([db.doc("settings/performance").get(),db.collection("activity").where("owner","==",m.email).get()]).then(([cfg,snap])=>{
-      if(!(cfg.exists&&(cfg.data().people||{})[m.email]))return;
-      const n=snap.docs.map(d=>d.data()).filter(a=>a.date===TODAY).reduce((s,a)=>s+Math.max(1,Math.round(+a.qty||1)),0);
-      card("log","performance/","Your log today",String(n),n?"Nice, keep it going":"Nothing logged yet today",!n);
-    }).catch(()=>{});
-  }
-  if(lv("projects")!=="none"){
-    (lv("projects")==="full"?db.collection("tasks").where("assignee","==",m.email):db.collection("tasks").where("team","array-contains",m.email)).get().then(s=>{
-      const open=s.docs.map(d=>d.data()).filter(t=>t.assignee===m.email&&t.status!=="done"),late=open.filter(t=>t.dueDate&&t.dueDate<TODAY).length;
-      card("tasks",APP.toolHref(APP.TOOLS.find(t=>t.k==="projects")),"Your open tasks",String(open.length),late?`${late} late`:"None late",late>0);
-    }).catch(()=>{});
-  }
+  function showAt(at){const min=Math.round((Date.now()-at)/60e3);
+    $("snap-at").innerHTML=`updated ${min<1?"just now":min===1?"1 minute ago":min+" minutes ago"} · <button type="button" id="snap-up">Update now</button>`;
+    $("snap-up").onclick=()=>load(true)}
+  paint();load(false);
 });
 </script>
 </body></html>
