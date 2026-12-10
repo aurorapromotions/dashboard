@@ -622,16 +622,20 @@ const connected=()=>LEADS.length>0||EVENTS.length>0||syncList().length>0;
 function syncLine(){
   const list=syncList().filter(y=>SALESVIEW||y.owner===me||y.mailbox===me),seen=new Set(list.map(y=>y.mailbox));
   const part=(n,x)=>!x||x.off?"":x.ok?`${n} ✓`:`<span class="late">${n}: problem</span>`;
-  const rows=list.map(y=>{const ago=Date.now()-new Date(y.at),late=ago>2*36e5;
+  const rows=list.map(y=>{const ago=Date.now()-new Date(y.at),late=ago>26*36e5;
     const prob=[y.gmail,y.ghl,y.saved].filter(x=>x&&!x.ok).map(x=>esc(x.msg||"")).join(" · ");
-    return `<b>${esc(y.mailbox||"")}</b>: checked <b class="${late?"late":""}">${hours(ago)} ago</b> · ${[part("Gmail",y.gmail),part("GoHighLevel",y.ghl)].filter(String).join(" · ")}${FULL&&y.gmail&&y.gmail.msg?` <small>(${esc(y.gmail.msg)})</small>`:""}${late?' · <span class="late">should run every 15 minutes (Handbook → Sales Sync)</span>':""}${FULL&&prob?` <small>(${prob})</small>`:""}`});
+    return `<b>${esc(y.mailbox||"")}</b>: checked <b class="${late?"late":""}">${hours(ago)} ago</b> · ${[part("Gmail",y.gmail),part("GoHighLevel",y.ghl)].filter(String).join(" · ")}${FULL&&y.gmail&&y.gmail.msg?` <small>(${esc(y.gmail.msg)})</small>`:""}${y.catchingUp?' · catching up on history (runs every 15 minutes until done)':""}${late?' · <span class="late">should update every day at 9 AM (Handbook → Sales Sync)</span>':""}${FULL&&prob?` <small>(${prob})</small>`:""}`});
   if(FULL)SET.salesMailboxes.filter(b=>!seen.has(b.email)).forEach(b=>rows.push(`<b>${esc(b.email)}</b>: <span class="late">not connected yet</span> · <a href="../sales-sync/">set it up</a>`));
-  return rows.length?`<p class="hint" style="margin:0 0 12px;line-height:1.7">${rows.join("<br>")}</p>`:"";
+  const lastAt=syncList().map(y=>y.at).sort().pop()||"";
+  const asked=SET.refreshRequestedAt&&(!lastAt||SET.refreshRequestedAt>lastAt);
+  const head=asked?`<b>↻ Updating…</b> asked ${hours(Date.now()-new Date(SET.refreshRequestedAt))} ago${SET.refreshRequestedBy?` by ${esc(first(SET.refreshRequestedBy))}`:""}; new data appears here in about 1–5 minutes.`
+    :`${lastAt?`<b>Last updated ${esc(fmtDT(lastAt))}</b>. `:""}Updates automatically every day at 9 AM EST. Click <b>↻ Refresh</b> for the latest.`;
+  return `<p class="hint" style="margin:0 0 12px;line-height:1.7">${head}${FULL&&rows.length?"<br>"+rows.join("<br>"):""}</p>`;
 }
 function salesBlock(){
   if(!connected())return `<div class="notice info"><b>Automatic sales tracking</b> from ${esc(SET.salesMailboxes.map(b=>b.email).join(", ")||"your sales mailbox")} (Gmail) and GoHighLevel will show here once it's connected.</div>`;
   const s=salesStats(),pct=x=>x.onTime==null?"":` · <b class="${x.onTime>=80?"good":"late"}">${x.onTime}% on time</b>`;
-  return `<div style="display:flex;gap:10px;align-items:flex-start;flex-wrap:wrap"><div style="flex:1;min-width:240px">${syncLine()}</div><button class="ap-btn ap-primary" type="button" data-addlead style="margin-bottom:12px">+ Add lead</button></div>
+  return `<div style="display:flex;gap:10px;align-items:flex-start;flex-wrap:wrap"><div style="flex:1;min-width:240px">${syncLine()}</div><span style="display:flex;gap:8px;margin-bottom:12px"><button class="ap-btn" type="button" data-refresh title="Bring in the newest emails and SMS now">↻ Refresh</button><button class="ap-btn ap-primary" type="button" data-addlead>+ Add lead</button></span></div>
     <div class="kpis">
     <div class="card kpi"><div class="l">New leads</div><div class="v">${s.newLeads.length}</div><div class="s">${esc(periodLabel())}</div></div>
     <div class="card kpi"><div class="l">Rep's first reply</div><div class="v" style="font-size:22px">${hours(s.first.avg)}</div><div class="s">average${pct(s.first)}</div></div>
@@ -792,6 +796,14 @@ async function openLead(id){
   }catch(e){const t=$("#lead-tl");if(t)t.innerHTML='<div class="hint">Couldn\'t load the conversation.</div>';if(!l.summary&&$("#lead-sum"))$("#lead-sum").textContent=autoSummary(l,[])}
 }
 
+// Refresh: leaves a note the Sales Sync helper checks every minute; it then brings in the newest emails and SMS
+async function requestRefresh(btn){
+  const lastAt=syncList().map(y=>y.at).sort().pop()||"";
+  if(SET.refreshRequestedAt&&(!lastAt||SET.refreshRequestedAt>lastAt)&&Date.now()-new Date(SET.refreshRequestedAt)<10*60e3){APP.toast("Already updating. New data appears in a few minutes.");return}
+  btn.disabled=true;
+  try{await db.doc("settings/performance").update({refreshRequestedAt:new Date().toISOString(),refreshRequestedBy:me});APP.toast("Refreshing… new data appears in about 1–5 minutes")}
+  catch(e){btn.disabled=false;APP.toast(e&&e.code==="permission-denied"?"Couldn't refresh: the database rules need updating (Sales Sync setup page).":err(e))}
+}
 async function confirmLead(id){
   try{await db.collection("salesLeads").doc(id).update({status:"active",statusAt:new Date().toISOString(),statusBy:me,statusNote:"",statusUntil:""});
     APP.toast("Added to your leads ✓")}
@@ -979,6 +991,7 @@ document.querySelector("main").addEventListener("click",e=>{
   const en=e.target.closest("[data-entry]");if(en){openEntry(en.dataset.entry);return}
   const p=e.target.closest("[data-person]");if(p){openPerson(p.dataset.person);return}
   const al=e.target.closest("[data-addlead]");if(al){openAddLead();return}
+  const rf=e.target.closest("[data-refresh]");if(rf){requestRefresh(rf);return}
   const nl=e.target.closest("[data-notlead]");if(nl){markNotLead(nl.dataset.notlead);return}
   const cf=e.target.closest("[data-confirm]");if(cf){confirmLead(cf.dataset.confirm);return}
   const lv=e.target.closest("[data-leads]");if(lv){ui.leads=lv.dataset.leads;saveUi();render();return}
@@ -1008,6 +1021,7 @@ db.doc("settings/performance").onSnapshot(s=>{
   SET={salesMailboxes:boxes,salesMailbox:(boxes[0]||{}).email||"",responseTargetHours:d.responseTargetHours??"",
     leadSubjects:Array.isArray(d.leadSubjects)&&d.leadSubjects.length?d.leadSubjects.map(String):DEF.leadSubjects.slice(),leadMode:d.leadMode==="all"?"all":"subjects",
     followupDays:days.length?days:DEF.followupDays.slice(),followupThen:Math.max(1,+d.followupThen||DEF.followupThen),
+    refreshRequestedAt:d.refreshRequestedAt||"",refreshRequestedBy:d.refreshRequestedBy||"",
     leadStatus:d.leadStatus&&typeof d.leadStatus==="object"?d.leadStatus:{},syncs:d.syncs&&typeof d.syncs==="object"?d.syncs:{},
     departments:(Array.isArray(d.departments)&&d.departments.length?d.departments:DEF.departments).map(normDept),
     people:d.people&&typeof d.people==="object"?d.people:{},targets:d.targets&&typeof d.targets==="object"?d.targets:{},

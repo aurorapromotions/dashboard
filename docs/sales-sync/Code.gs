@@ -22,6 +22,8 @@
 var CFG = {
   project: 'sales-navigator-1b716',
   backfillDays: 30,        // first run brings in the last 30 days
+  dailyHour: 9,            // the automatic update: every day at 9 AM Toronto time
+  catchUpMinutes: 15,      // while still catching up on history, run this often until done
   everyMinutes: 15,
   maxRunMs: 4.5 * 60 * 1000,
   ghl: 'https://services.leadconnectorhq.com',
@@ -33,24 +35,40 @@ var CFG = {
 
 // ======================= things you run by hand =======================
 
-/** Run this once. Checks everything, turns on the 15-minute timer, does the first sync. */
+/** The timers: the daily update at 9 AM Toronto time, and a quick check every minute for the dashboard's Refresh button
+ *  (and for catching up on history after an update). */
+function installTriggers_() {
+  ScriptApp.getProjectTriggers().forEach(function (t) {
+    if (['syncNow', 'checkRefresh'].indexOf(t.getHandlerFunction()) >= 0) ScriptApp.deleteTrigger(t);
+  });
+  ScriptApp.newTrigger('syncNow').timeBased().atHour(CFG.dailyHour).everyDays(1).inTimezone('America/Toronto').create();
+  ScriptApp.newTrigger('checkRefresh').timeBased().everyMinutes(1).create();
+}
+
+/** Every minute: runs the sync when someone clicked Refresh in the dashboard, or while history is still being caught up. */
+function checkRefresh() {
+  var props = PropertiesService.getScriptProperties(), last = +props.getProperty('lastSyncAt') || 0, s;
+  try { s = fsGetMany_(['settings/performance'])['settings/performance'] || {}; } catch (e) { return { ok: false, summary: e.message }; }
+  var asked = Date.parse(s.refreshRequestedAt || '') || 0;
+  if (asked > last) return syncNow('refresh');
+  if (props.getProperty('needsMore') === '1' && Date.now() - last > CFG.catchUpMinutes * 60e3) return syncNow('catch-up');
+  return { ok: true, summary: 'nothing to do' };
+}
+
+/** Run this once. Checks everything, turns on the timers (daily 9 AM + Refresh button), does the first sync. */
 function setup() {
   var ctx;
   try { ctx = context_(); } catch (e) {
     if (!e.quota) throw e;
-    ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'syncNow') ScriptApp.deleteTrigger(t); });
-    ScriptApp.newTrigger('syncNow').timeBased().everyMinutes(CFG.everyMinutes).create();
-    log_(e.message + ' The timer is on (every ' + CFG.everyMinutes + ' minutes), so nothing else to do.');
+    installTriggers_();
+    log_(e.message + ' The timers are on, so nothing else to do.');
     return;
   }
   log_('Sales mailbox: ' + ctx.mailbox + (ctx.owner !== ctx.mailbox ? ' (credited to ' + ctx.owner + ')' : ''));
   if (!ctx.listed) log_('Note: add ' + ctx.mailbox + ' in Team Performance → Settings → Sales mailboxes so the dashboard shows it.');
   log_('Database: connected ✓');
-  ScriptApp.getProjectTriggers().forEach(function (t) {
-    if (t.getHandlerFunction() === 'syncNow') ScriptApp.deleteTrigger(t);
-  });
-  ScriptApp.newTrigger('syncNow').timeBased().everyMinutes(CFG.everyMinutes).create();
-  log_('Timer: every ' + CFG.everyMinutes + ' minutes ✓');
+  installTriggers_();
+  log_('Timers: every day at ' + CFG.dailyHour + ' AM Toronto time, plus the dashboard\'s Refresh button (checked every minute) ✓');
   if (!ctx.ghlKey || !ctx.ghlLocation) log_('GoHighLevel: not set up on this mailbox (that is fine; add GHL_KEY and GHL_LOCATION_ID on one mailbox only).');
   log_('AI summaries: ' + (ctx.aiKey ? 'on ✓' : 'off (add ANTHROPIC_KEY to turn on; a simple summary is shown instead)'));
   var r = syncNow();
@@ -96,7 +114,7 @@ function checkConversations() {
         if (m.isDraft() || leadSource_(ctx, m.getSubject()) !== null) return;
         var from = addr_(m.getFrom()), base = { id: 'gm_' + m.getId(), key: d.id, at: m.getDate().toISOString(), channel: 'gmail', auto: false, subject: String(m.getSubject() || '').slice(0, 150), mailbox: ctx.mailbox, snippet: snippet_(m.getPlainBody()) };
         if (from.email === email) { addEvent_(batch, ext_(base, { dir: 'in', kind: 'email', via: 'Gmail' }), {}); g++; }
-        else if (mine[from.email] && addrs_(m.getTo() + ',' + m.getCc()).some(function (a) { return a.email === email; })) { addEvent_(batch, ext_(base, { dir: 'out', kind: 'email' }), {}); g++; }
+        else if (mine[from.email] && addrs_(m.getTo() + ',' + m.getCc()).some(function (a) { return a.email === email; })) { addEvent_(batch, ext_(base, { id: outId_(ctx, mine, m, email), dir: 'out', kind: 'email' }), {}); g++; }
       });
     });
     var h = ctx.ghlKey && ctx.ghlLocation ? ghlHistory_(ctx, batch, d.id, email, d.data.phone) : null;
@@ -121,13 +139,14 @@ function resetSync() {
 
 // ======================= the sync =======================
 
-function syncNow() {
+function syncNow(why) {
+  var reason = typeof why === 'string' ? why : 'daily';
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(5000)) return { ok: true, summary: 'already running' };
   try {
     var ctx;
     try { ctx = context_(); } catch (e) { if (e.quota) { log_(e.message); return { ok: false, summary: e.message }; } throw e; }
-    var status = { at: new Date().toISOString(), mailbox: ctx.mailbox, owner: ctx.owner };
+    var status = { at: new Date().toISOString(), mailbox: ctx.mailbox, owner: ctx.owner, reason: reason };
     var res = {}, batch = { events: [], info: {} };
     // lead rules changed (or first run of this version): rebuild this mailbox's data from scratch
     var rebuilt = ctx.p.leadSig !== ctx.leadSig ? safe_(function () { return rebuild_(ctx); }) : null;
@@ -158,6 +177,14 @@ function syncNow() {
     if (ctx.diag.found) res.gmail.msg += ' · ' + ctx.diag.found + ' lead emails' + (ctx.diag.unreadable ? ' (' + ctx.diag.unreadable + ' without email/phone)' : '');
     if (ctx.diag.toCheck) res.gmail.msg += ' · ' + ctx.diag.toCheck + ' possible leads to check';
     try { fsCommit_([{ update: { name: docName_('settings/performance'), fields: { syncs: toFs_(obj_(ctx.syncKey, status)) } }, updateMask: { fieldPaths: ['syncs.' + ctx.syncKey] } }]); } catch (e) { log_('Could not save status: ' + e.message); }
+    // still catching up (history, older mail, per-lead look-backs)? checkRefresh keeps running it every 15 minutes until done
+    var pendLeft = []; try { pendLeft = JSON.parse(ctx.props.getProperty ? (ctx.props.getProperty('pendingBackfill') || '[]') : '[]'); } catch (e) { pendLeft = []; }
+    var more = /catching up|more next run|so far/.test(res.gmail.msg + ' ' + res.ghl.msg) || !!rebuilt || pendLeft.length > 0 ||
+      (ctx.props.getProperty ? ctx.props.getProperty('backfillScan') : ctx.p.backfillScan) !== ctx.btag;
+    ctx.props.setProperty('needsMore', more ? '1' : '0');
+    ctx.props.setProperty('lastSyncAt', String(ctx.started));
+    status.catchingUp = more;
+    try { fsCommit_([{ update: { name: docName_('settings/performance'), fields: { syncs: toFs_(obj_(ctx.syncKey, status)) } }, updateMask: { fieldPaths: ['syncs.' + ctx.syncKey] } }]); } catch (e) { /* status is best effort */ }
     var summary = 'Gmail: ' + res.gmail.msg + ' · GoHighLevel: ' + res.ghl.msg + ' · Saved: ' + saved.msg;
     log_(summary);
     return { ok: status.ok, summary: summary };
@@ -265,7 +292,7 @@ function backfillLeads_(ctx, batch) {
           var from = addr_(m.getFrom()), at = m.getDate().toISOString(), subject = String(m.getSubject() || '').slice(0, 150);
           var base = { id: 'gm_' + m.getId(), key: d.id, at: at, channel: 'gmail', auto: false, subject: subject, mailbox: ctx.mailbox, snippet: snippet_(m.getPlainBody()) };
           if (from.email === email) { addEvent_(batch, ext_(base, { dir: 'in', kind: 'email', via: 'Gmail' }), {}); n++; }
-          else if (mine[from.email] && addrs_(m.getTo() + ',' + m.getCc()).some(function (a) { return a.email === email; })) { addEvent_(batch, ext_(base, { dir: 'out', kind: 'email' }), {}); n++; }
+          else if (mine[from.email] && addrs_(m.getTo() + ',' + m.getCc()).some(function (a) { return a.email === email; })) { addEvent_(batch, ext_(base, { id: outId_(ctx, mine, m, email), dir: 'out', kind: 'email' }), {}); n++; }
         });
       });
     }
@@ -397,9 +424,9 @@ function gmailMessage_(ctx, batch, mine, m, threadStart) {
     var to = addrs_(m.getTo() + ',' + m.getCc()).filter(function (a) { return !mine[a.email] && !skipAddr_(ctx, a.email); });
     if (!to.length) return false;
     var sn = snippet_(m.getPlainBody()), seenTo = {};
-    to.forEach(function (a, i) {
+    to.forEach(function (a) {
       if (seenTo[a.email]) return; seenTo[a.email] = 1;
-      addEvent_(batch, ext_(base, { id: 'gm_' + m.getId() + (i ? '_' + hash_(a.email) : ''), key: a.email, dir: 'out', kind: 'email', snippet: sn, before: threadStart < ctx.leadStart }),
+      addEvent_(batch, ext_(base, { id: outId_(ctx, mine, m, a.email), key: a.email, dir: 'out', kind: 'email', snippet: sn, before: threadStart < ctx.leadStart }),
         { name: a.name, email: a.email });
     });
     return true;
@@ -449,6 +476,13 @@ function candidate_(ctx, mine, m, from, subject, isAuto, threadStart) {
   // people we've written with before (suppliers, existing clients) aren't new leads
   try { if (GmailApp.search('(from:' + from.email + ' OR to:' + from.email + ') before:' + Math.floor(m.getDate().getTime() / 1000 - 60), 0, 1).length) return null; } catch (e) { /* best effort */ }
   return { name: from.name, email: from.email, phone: '', company: '', source: 'Direct email', details: (subject ? 'Subject: ' + subject + '\n' : '') + snippet_(m.getPlainBody()) };
+}
+
+/** The id of a sent email's event for one recipient: the first outside recipient gets gm_<id>, the others gm_<id>_<hash>,
+ *  so the regular sync, the history look-back and the repair all save the same email under the same id. */
+function outId_(ctx, mine, m, email) {
+  var to = addrs_(m.getTo() + ',' + m.getCc()).filter(function (a) { return !mine[a.email] && !skipAddr_(ctx, a.email); });
+  return 'gm_' + m.getId() + (to.length && to[0].email !== email ? '_' + hash_(email) : '');
 }
 
 var AUTO_RE = /^(no-?reply|do-?not-?reply|donotreply|mailer-daemon|postmaster|bounces?|notifications?|notify|alerts?|news(letter)?|marketing|updates?|wordpress|forms?|webmaster|system|automated|auto)([._+-].*)?@/;

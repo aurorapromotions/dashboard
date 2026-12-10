@@ -134,7 +134,8 @@ function world() {
     console: { log: () => {} }, GmailApp, UrlFetchApp,
     PropertiesService: { getScriptProperties: () => ({ getProperties: () => Object.assign({}, props), getProperty: k => props[k] === undefined ? null : props[k], setProperty: (k, v) => props[k] = v, deleteProperty: k => delete props[k] }) },
     LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock: () => {} }) },
-    ScriptApp: { getOAuthToken: () => 'tok', getProjectTriggers: () => triggers, deleteTrigger: () => {}, newTrigger: () => ({ timeBased: () => ({ everyMinutes: () => ({ create: () => triggers.push(1) }) }) }) },
+    ScriptApp: { getOAuthToken: () => 'tok', getProjectTriggers: () => triggers, deleteTrigger: t => { const i = triggers.indexOf(t); if (i >= 0) triggers.splice(i, 1); },
+      newTrigger: fn => { const t = { fn, getHandlerFunction: () => fn }, b = { timeBased: () => b, atHour: h => { t.hour = h; return b; }, everyDays: () => b, inTimezone: z => { t.tz = z; return b; }, everyMinutes: n => { t.every = n; return b; }, create: () => triggers.push(t) }; return b; } },
     Session: { getEffectiveUser: () => ({ getEmail: () => 'Jessica@aurorapromotions.ca' }) },
     Utilities: { sleep: () => {}, formatDate: d => new Date(d).toISOString() },
     Date: class extends Date { constructor(...a) { a.length ? super(...a) : super(NOW); } static now() { return NOW; } }
@@ -182,7 +183,9 @@ assert(!w.get('salesEvents/ghl_g4'), 'calls not counted');
 const ev = w.get('salesEvents/gm_m1'); assert.strictEqual(ev.mailbox, J); assert.strictEqual(ev.kind, 'form');
 const sync = w.get('settings/performance').syncs.jessica_aurorapromotions_ca;
 assert(sync && sync.ok, JSON.stringify(sync));
-assert.strictEqual(w.triggers.length, 1);
+assert.strictEqual(w.triggers.length, 2, 'two timers');
+assert(w.triggers.some(t => t.fn === 'syncNow' && t.hour === 9 && t.tz === 'America/Toronto'), 'daily at 9 AM Toronto');
+assert(w.triggers.some(t => t.fn === 'checkRefresh' && t.every === 1), 'refresh check every minute');
 // Claude API request: model, effort, fallbacks, no sampling parameters, key header
 const call = w.aiCalls[0];
 assert.strictEqual(call.body.model, 'claude-opus-5-5'); assert.strictEqual(call.body.fallbacks, 'default');
@@ -243,7 +246,7 @@ assert.strictEqual(w.get('salesLeads/dana@dd.com').status, 'active', 'a later le
 // the database's daily limit (429): the run stops with a clear message instead of an error
 { const w3 = world(); const f = w3.sandbox.UrlFetchApp.fetch; w3.sandbox.UrlFetchApp.fetch = (u, o) => u.includes('firestore') ? { getResponseCode: () => 429, getContentText: () => '{}' } : f(u, o);
   const r = w3.sandbox.syncNow(); assert(!r.ok && /daily free limit/.test(r.summary), JSON.stringify(r));
-  w3.sandbox.setup(); assert.strictEqual(w3.triggers.length, 1, 'setup still turns the timer on'); }
+  w3.sandbox.setup(); assert.strictEqual(w3.triggers.length, 2, 'setup still turns the timers on'); }
 // the check you can run in the script
 const logs = []; w.sandbox.console.log = x => logs.push(x); w.sandbox.checkLeadEmails(); w.sandbox.console.log = () => {};
 assert(logs.some(l => l.includes('✓ lead') && l.includes('gina@green.io')), logs.join('\n'));
@@ -280,4 +283,13 @@ assert.strictEqual(leadSource_(ctx, 'Quote request'), 'Quote request');
 assert.strictEqual(leadSource_(ctx, 'Hello'), null);
 const p = parseLead_(ctx, {}, '**Full Name:** Zed Q\n**E-mail Address:** ZED@Q.com\nMobile: +1 (416) 555-0101', '');
 assert.deepStrictEqual([p.name, p.email, p.phone], ['Zed Q', 'zed@q.com', '+1 (416) 555-0101']);
+// the Refresh button: a request newer than the last sync runs it; otherwise nothing happens
+{ w.props.needsMore = '0'; w.props.lastSyncAt = String(NOW); w.props.gmailSince = String(NOW);
+  assert.strictEqual(w.sandbox.checkRefresh().summary, 'nothing to do');
+  w.db['settings/performance'].refreshRequestedAt = { stringValue: new Date(NOW + 60e3).toISOString() };
+  w.sandbox.Date.now = (n => () => n)(NOW + 120e3);
+  const r = w.sandbox.checkRefresh(); w.sandbox.Date.now = () => NOW;
+  assert(r.summary && r.summary !== 'nothing to do', 'refresh request runs the sync');
+  assert.strictEqual(w.get('settings/performance').syncs.jessica_aurorapromotions_ca.reason, 'refresh');
+  delete w.db['settings/performance'].refreshRequestedAt; assert.strictEqual(w.get('salesLeads/gina@green.io').followups, 1, 'the history look-back does not count an email twice'); }
 console.log('sales-sync: all checks passed (' + nEv + ' messages, ' + nLead + ' leads, ' + w.aiCalls.length + ' AI summaries)');

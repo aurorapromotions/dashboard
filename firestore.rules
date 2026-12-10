@@ -140,6 +140,10 @@ service cloud.firestore {
     match /settings/performance {
       allow read: if perf() != 'none';
       allow write: if perf() == 'full';
+      // anyone using Team Performance can press Refresh on Sales leads: it only sets who asked and when
+      allow update: if perf() != 'none'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['refreshRequestedAt', 'refreshRequestedBy'])
+        && request.resource.data.refreshRequestedBy == email();
     }
     // Sales tracking from the sales mailbox (Gmail) and GoHighLevel. Written only by the connector,
     // which uses a server key and doesn't go through these rules. The mailbox owner sees their own.
