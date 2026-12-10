@@ -179,6 +179,7 @@ Net profit       = Gross profit − Rep commission ($) − Platform fee − Cust
   <li><b>Shipping</b> (whole order): no margin, passed through at cost, and never counted in the margin.</li>
   <li><b>Final unit price</b> = unit sell + run sell + (setup sell + other fixed sell) ÷ quantity + shipping ÷ quantity. A blank or 0 quantity counts as 1; blank or negative costs count as 0; margins are capped at 95%.</li>
 </ul>
+<p><b>Currency and coded prices:</b> choose <b>CAD</b> or <b>USD</b> (USD is converted at 1 USD = 1.44 CAD; final prices are always CAD), and <b>Net cost</b> or <b>Coded price</b>. Coded prices are already the selling price: pick each line's code and the calculator works out the cost and profit. Codes: P/A 50%, Q/B 45%, R/C 40%, S/D 35%, T/E 30%, U/F 25%, V/G 20%, W/H 15%, X/I 10%. Example: $10 coded C = $6 cost, $4 profit.</p>
 <p>The formula lives in one file, <code>docs/assets/price-quote.js</code>; the page only displays it.</p>
 
 <h3 id="performance">Team Performance</h3>

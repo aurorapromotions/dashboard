@@ -54,7 +54,47 @@
     };
   }
 
-  const api = { DEFAULT_UNIT_MARGIN, DEFAULT_FIXED_MARGIN, MARGIN_OPTIONS, MAX_MARGIN, priceQuote };
+  /**
+   * Currency: final prices are always in CAD. Costs/prices entered in USD are converted at USD_TO_CAD.
+   */
+  const USD_TO_CAD = 1.44;
+  const toCad = (v, currency) => money(v) * (currency === 'USD' ? USD_TO_CAD : 1);
+
+  /**
+   * Promo industry price codes: each letter pair is the distributor's margin on a coded (catalogue) price.
+   *   P/A 50%, Q/B 45%, R/C 40%, S/D 35%, T/E 30%, U/F 25%, V/G 20%, W/H 15%, X/I 10%
+   */
+  const CODES = [['P', 'A', 0.50], ['Q', 'B', 0.45], ['R', 'C', 0.40], ['S', 'D', 0.35], ['T', 'E', 0.30],
+    ['U', 'F', 0.25], ['V', 'G', 0.20], ['W', 'H', 0.15], ['X', 'I', 0.10]];
+  const codeMargin = c => { const k = String(c || '').toUpperCase(); const r = CODES.find(x => x[0] === k || x[1] === k || x[0] + '/' + x[1] === k); return r ? r[2] : null; };
+
+  /**
+   * Coded prices: the amounts are already the selling prices (catalogue price), each with its code.
+   *   sell = coded price, net cost = coded price x (1 - code margin), profit = the difference.
+   * Shipping is passed through at cost. Returns the same shape as priceQuote, plus margins per line.
+   */
+  function codedQuote({ qty, unitNet, runCharge, setup, otherFixed, shipping, codes = {} } = {}) {
+    const q = Math.max(1, Math.floor(Number(qty) || 0));
+    const m = k => { const v = codeMargin(codes[k]); return v === null ? (k === 'setup' || k === 'otherFixed' ? DEFAULT_FIXED_MARGIN : DEFAULT_UNIT_MARGIN) : v; };
+    const margins = { unit: m('unit'), run: m('run'), setup: m('setup'), otherFixed: m('otherFixed') };
+    const sell = { unit: money(unitNet), run: money(runCharge), setup: money(setup), otherFixed: money(otherFixed), shipping: money(shipping) };
+    const net = { unit: sell.unit * (1 - margins.unit), run: sell.run * (1 - margins.run), setup: sell.setup * (1 - margins.setup),
+      otherFixed: sell.otherFixed * (1 - margins.otherFixed), shipping: sell.shipping };
+    const priceBeforeShipping = (sell.unit + sell.run) * q + sell.setup + sell.otherFixed;
+    const costBeforeShipping = (net.unit + net.run) * q + net.setup + net.otherFixed;
+    const totalPrice = priceBeforeShipping + sell.shipping;
+    const marginAmount = priceBeforeShipping - costBeforeShipping;
+    return {
+      qty: q, unitMargin: margins.unit, fixedMargin: margins.setup, margins, net, sell,
+      unitPriceBeforeShipping: priceBeforeShipping / q,
+      shippingPerUnit: sell.shipping / q,
+      finalUnitPrice: totalPrice / q,
+      priceBeforeShipping, costBeforeShipping, totalPrice, marginAmount,
+      overallMarginPct: priceBeforeShipping > 0 ? (marginAmount / priceBeforeShipping) * 100 : 0,
+    };
+  }
+
+  const api = { DEFAULT_UNIT_MARGIN, DEFAULT_FIXED_MARGIN, MARGIN_OPTIONS, MAX_MARGIN, priceQuote, USD_TO_CAD, toCad, CODES, codeMargin, codedQuote };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.AuroraPricing = api;
 })(typeof window !== 'undefined' ? window : globalThis);

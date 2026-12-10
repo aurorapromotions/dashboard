@@ -35,6 +35,12 @@ legend b{float:right;color:var(--accent);letter-spacing:.04em}
 .chips{display:flex;gap:4px;background:var(--surface-2);padding:3px;border-radius:9px;align-self:flex-start;flex-wrap:wrap}
 .chips button{border:0;background:transparent;padding:5px 12px;border-radius:7px;cursor:pointer;font-weight:600;color:var(--ink-2)}
 .chips button[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink)}
+select.code{flex:none;width:96px;background:var(--surface);border:1px solid var(--line-strong);border-radius:8px;padding:7px 6px;font:inherit;font-size:13px}
+.mode{display:flex;flex-direction:column;gap:10px}
+.mode .row>span{font-weight:500}
+.fx{margin:0;font-size:13px;color:var(--ink-2)}
+body.coded .net-only{display:none!important}
+body:not(.coded) .coded-only{display:none!important}
 .warn{margin:0;color:var(--warn);font-size:13px;font-weight:600}
 .btns{display:flex;gap:8px;flex-wrap:wrap}
 .results{display:flex;flex-direction:column;gap:18px;min-width:0}
@@ -63,32 +69,42 @@ tr.top td{border-top:2px solid var(--line-strong)}
 </head><body>
 <main class="ap-wrap" id="page" hidden>
   <h1 class="ap-h1">Price Calculator</h1>
-  <p class="ap-muted" style="margin:0;max-width:70ch">Enter net costs. Unit cost and run charges get 40% margin, setup and other fixed costs get 20%, and shipping is passed through with no margin.</p>
+  <p class="ap-muted" style="margin:0;max-width:70ch">Enter <b>net costs</b> or <b>coded prices</b>, in CAD or USD. Final prices are always in <b>CAD</b> (1 USD = 1.44 CAD). Net costs: unit cost and run charges get 40% margin, setup and other fixed costs get 20%. Coded prices are already the selling price; the code (P/A to X/I) gives the profit. Shipping is passed through with no margin.</p>
   <div class="grid">
     <form class="card" id="form" autocomplete="off">
-      <h2 style="margin:0">Net costs</h2>
+      <h2 style="margin:0" id="formTitle">Net costs</h2>
+      <fieldset class="mode">
+        <legend>Entered as</legend>
+        <div class="row"><span>Currency</span><div class="chips" id="curChips" role="group" aria-label="Currency of the entries"><button type="button" data-cur="CAD">CAD</button><button type="button" data-cur="USD">USD</button></div></div>
+        <div class="row"><span>Entries are</span><div class="chips" id="modeChips" role="group" aria-label="Net costs or coded prices"><button type="button" data-mode="net">Net cost</button><button type="button" data-mode="coded">Coded price</button></div></div>
+        <p class="fx" id="fx"></p>
+      </fieldset>
       <fieldset>
         <legend>Quantity</legend>
         <div class="row"><label for="qty">Quantity ordered</label>
           <div class="in"><input id="qty" class="plain" type="number" inputmode="numeric" min="1" step="1"></div></div>
       </fieldset>
       <fieldset>
-        <legend>Per-unit costs <b id="lgUnit">40% margin</b></legend>
-        <div class="row"><label for="unitNet">Net unit cost</label>
+        <legend><span class="net-only">Per-unit costs</span><span class="coded-only">Per-unit prices</span> <b id="lgUnit">40% margin</b></legend>
+        <div class="row"><label for="unitNet"><span class="net-only">Net unit cost</span><span class="coded-only">Coded unit price</span></label>
+          <select class="code coded-only" id="c_unit" aria-label="Code for coded unit price"></select>
           <div class="in"><span class="pre">$</span><input id="unitNet" type="number" inputmode="decimal" min="0" step="0.01"></div></div>
-        <div class="row"><label for="runCharge">Net run charge / unit</label>
+        <div class="row"><label for="runCharge"><span class="net-only">Net run charge / unit</span><span class="coded-only">Coded run charge / unit</span></label>
+          <select class="code coded-only" id="c_run" aria-label="Code for coded run charge / unit"></select>
           <div class="in"><span class="pre">$</span><input id="runCharge" type="number" inputmode="decimal" min="0" step="0.01"></div></div>
-        <div class="row"><label for="mUnit">Margin on unit &amp; run<small>Default 40% (÷ 0.6)</small></label>
+        <div class="row net-only"><label for="mUnit">Margin on unit &amp; run<small>Default 40% (÷ 0.6)</small></label>
           <div class="in sm"><input id="mUnit" class="pct" type="number" inputmode="decimal" min="0" max="95" step="1"><span class="post">%</span></div></div>
-        <div class="chips" id="chips" role="group" aria-label="Unit and run margin"></div>
+        <div class="chips net-only" id="chips" role="group" aria-label="Unit and run margin"></div>
       </fieldset>
       <fieldset>
-        <legend>Fixed costs, whole order <b id="lgFixed">20% margin</b></legend>
-        <div class="row"><label for="setup">Net setup cost</label>
+        <legend><span class="net-only">Fixed costs</span><span class="coded-only">Fixed prices</span>, whole order <b id="lgFixed">20% margin</b></legend>
+        <div class="row"><label for="setup"><span class="net-only">Net setup cost</span><span class="coded-only">Coded setup price</span></label>
+          <select class="code coded-only" id="c_setup" aria-label="Code for coded setup price"></select>
           <div class="in"><span class="pre">$</span><input id="setup" type="number" inputmode="decimal" min="0" step="0.01"></div></div>
-        <div class="row"><label for="otherFixed">Other fixed costs<small>LTM, second setup, etc.</small></label>
+        <div class="row"><label for="otherFixed"><span class="net-only">Other fixed costs</span><span class="coded-only">Other fixed prices</span><small>LTM, second setup, etc.</small></label>
+          <select class="code coded-only" id="c_other" aria-label="Code for other fixed prices"></select>
           <div class="in"><span class="pre">$</span><input id="otherFixed" type="number" inputmode="decimal" min="0" step="0.01"></div></div>
-        <div class="row"><label for="mFixed">Margin on fixed costs<small>Default 20% (÷ 0.8)</small></label>
+        <div class="row net-only"><label for="mFixed">Margin on fixed costs<small>Default 20% (÷ 0.8)</small></label>
           <div class="in sm"><input id="mFixed" class="pct" type="number" inputmode="decimal" min="0" max="95" step="1"><span class="post">%</span></div></div>
       </fieldset>
       <fieldset>
@@ -99,13 +115,13 @@ tr.top td{border-top:2px solid var(--line-strong)}
       <p class="warn" id="warn" hidden>Margins are capped at 95%.</p>
       <div class="btns">
         <button class="ap-btn ap-small" type="button" id="example">Load example</button>
-        <button class="ap-btn ap-small" type="button" id="defaults">Reset margins</button>
+        <button class="ap-btn ap-small net-only" type="button" id="defaults">Reset margins</button>
         <button class="ap-btn ap-small" type="button" id="clear">Clear all</button>
       </div>
     </form>
     <div class="results">
       <div class="kpis">
-        <div class="kpi main"><div class="k">Final unit price</div><div class="v" id="kUnit">$0.00</div><div class="s">incl. setup &amp; shipping</div></div>
+        <div class="kpi main"><div class="k">Final unit price</div><div class="v" id="kUnit">$0.00</div><div class="s">CAD, incl. setup &amp; shipping</div></div>
         <div class="kpi"><div class="k">Total price</div><div class="v" id="kTotal">$0.00</div><div class="s" id="kQty">0 units</div></div>
         <div class="kpi"><div class="k">Overall margin</div><div class="v" id="kMargin">0%</div><div class="s">shipping excluded</div></div>
         <div class="kpi"><div class="k">Margin amount</div><div class="v good" id="kMarginAmt">$0.00</div><div class="s">profit on order</div></div>
@@ -113,15 +129,17 @@ tr.top td{border-top:2px solid var(--line-strong)}
       <section class="card">
         <h2>Price build-up</h2>
         <div class="scroll"><table>
-          <thead><tr><th>Item</th><th>Net cost</th><th>Margin</th><th>Sell price</th><th>Sell / unit</th><th>Order total</th></tr></thead>
+          <thead><tr><th>Item</th><th>Net cost (CAD)</th><th>Margin</th><th>Sell price</th><th>Sell / unit</th><th>Order total</th></tr></thead>
           <tbody id="build"></tbody>
         </table></div>
         <ul class="formula">
-          <li><code>Sell price = net cost ÷ (1 − margin)</code> 40% → ÷ 0.6, 20% → ÷ 0.8</li>
+          <li class="net-only"><code>Sell price = net cost ÷ (1 − margin)</code> 40% → ÷ 0.6, 20% → ÷ 0.8</li>
+          <li class="coded-only"><code>Sell price = coded price · net cost = coded price × (1 − code %)</code> e.g. C (40%): $10 coded → $6 cost, $4 profit</li>
+          <li id="fxF" hidden><code>CAD = USD × 1.44</code></li>
           <li><code>Final unit price = unit sell + run sell + (setup sell + other fixed sell) ÷ qty + shipping ÷ qty</code></li>
         </ul>
       </section>
-      <section class="card">
+      <section class="card net-only">
         <h2>Compare unit &amp; run margins</h2>
         <p class="ap-note" id="cmpHint" style="margin:0 0 10px"></p>
         <div class="scroll"><table>
@@ -135,37 +153,54 @@ tr.top td{border-top:2px solid var(--line-strong)}
 <script>
 APP.ready.then(()=>{
 "use strict";
-const {priceQuote,MARGIN_OPTIONS,DEFAULT_UNIT_MARGIN}=window.AuroraPricing;
-const IDS=["qty","unitNet","runCharge","mUnit","setup","otherFixed","mFixed","shipping"];
-const EXAMPLE={qty:100,unitNet:2,runCharge:0.5,mUnit:40,setup:50,otherFixed:25,mFixed:20,shipping:40};
+const {priceQuote,codedQuote,toCad,USD_TO_CAD,CODES,MARGIN_OPTIONS,DEFAULT_UNIT_MARGIN}=window.AuroraPricing;
+const IDS=["qty","unitNet","runCharge","mUnit","setup","otherFixed","mFixed","shipping","c_unit","c_run","c_setup","c_other"];
+// entries can be net costs or coded prices, in CAD or USD; results are always CAD
+const opt={cur:"CAD",mode:"net"};
+const CODE_DEF={c_unit:"0.4",c_run:"0.4",c_setup:"0.2",c_other:"0.2"};
+["c_unit","c_run","c_setup","c_other"].forEach(id=>{document.getElementById(id).innerHTML=CODES.map(([a,b,m])=>`<option value="${m}">${a}/${b} · ${Math.round(m*100)}%</option>`).join("")});
+const EXAMPLE=Object.assign({qty:100,unitNet:2,runCharge:0.5,mUnit:40,setup:50,otherFixed:25,mFixed:20,shipping:40},CODE_DEF);
 const KEY="ap-price-calc-v1";
 const $=id=>document.getElementById(id);
-const fmt=(n,max)=>(isFinite(n)?n:0).toLocaleString("en-US",{style:"currency",currency:"USD",minimumFractionDigits:2,maximumFractionDigits:max});
+const fmt=(n,max)=>(isFinite(n)?n:0).toLocaleString("en-CA",{style:"currency",currency:"CAD",minimumFractionDigits:2,maximumFractionDigits:max});
 const money=n=>fmt(n,2),unit=n=>fmt(n,4);
 const pctTxt=n=>(isFinite(n)?Math.round(n*10)/10:0)+"%";
 // a margin box holds a percent; blank means "use the default" (priceQuote applies defaults and the 95% cap)
 const marginOf=id=>{const raw=$(id).value.trim();return raw===""?undefined:(parseFloat(raw)||0)/100};
-const quote=unitMargin=>priceQuote({qty:$("qty").value,unitNet:$("unitNet").value,runCharge:$("runCharge").value,setup:$("setup").value,
-  otherFixed:$("otherFixed").value,shipping:$("shipping").value,unitMargin:unitMargin===undefined?marginOf("mUnit"):unitMargin,fixedMargin:marginOf("mFixed")});
+const cad=id=>toCad($(id).value,opt.cur);
+const codeOf=id=>{const m=parseFloat($(id).value);const r=CODES.find(x=>Math.abs(x[2]-m)<1e-9);return r?r[0]:""};
+const pairOf=id=>{const m=parseFloat($(id).value);const r=CODES.find(x=>Math.abs(x[2]-m)<1e-9);return r?r[0]+"/"+r[1]:""};
+const quote=unitMargin=>opt.mode==="coded"&&unitMargin===undefined
+  ?codedQuote({qty:$("qty").value,unitNet:cad("unitNet"),runCharge:cad("runCharge"),setup:cad("setup"),otherFixed:cad("otherFixed"),shipping:cad("shipping"),
+    codes:{unit:codeOf("c_unit"),run:codeOf("c_run"),setup:codeOf("c_setup"),otherFixed:codeOf("c_other")}})
+  :priceQuote({qty:$("qty").value,unitNet:cad("unitNet"),runCharge:cad("runCharge"),setup:cad("setup"),
+  otherFixed:cad("otherFixed"),shipping:cad("shipping"),unitMargin:unitMargin===undefined?marginOf("mUnit"):unitMargin,fixedMargin:marginOf("mFixed")});
 
 function render(){
-  const r=quote(),q=r.qty;
+  const coded=opt.mode==="coded";document.body.classList.toggle("coded",coded);
+  $("curChips").querySelectorAll("button").forEach(b=>b.setAttribute("aria-pressed",b.dataset.cur===opt.cur));
+  $("modeChips").querySelectorAll("button").forEach(b=>b.setAttribute("aria-pressed",b.dataset.mode===opt.mode));
+  $("formTitle").textContent=coded?"Coded prices":"Net costs";
+  $("fx").innerHTML=opt.cur==="USD"?`Entered in <b>USD</b>, converted to CAD at <b>1 USD = ${USD_TO_CAD} CAD</b>. All results are in CAD.`:"Entered in CAD. All results are in CAD.";
+  $("fxF").hidden=opt.cur!=="USD";
+  const r=quote(),q=r.qty,M=r.margins||{unit:r.unitMargin,run:r.unitMargin,setup:r.fixedMargin,otherFixed:r.fixedMargin};
   $("warn").hidden=!(parseFloat($("mUnit").value)>95||parseFloat($("mFixed").value)>95);
   $("kUnit").textContent=unit(r.finalUnitPrice);
   $("kTotal").textContent=money(r.totalPrice);
   $("kQty").textContent=q.toLocaleString("en-US")+(q===1?" unit":" units");
   $("kMargin").textContent=pctTxt(r.overallMarginPct);
   $("kMarginAmt").textContent=money(r.marginAmount);
-  $("lgUnit").textContent=pctTxt(r.unitMargin*100)+" margin";
-  $("lgFixed").textContent=pctTxt(r.fixedMargin*100)+" margin";
+  const lg=(a,b)=>Math.abs(a-b)<1e-9?pctTxt(a*100)+" margin":pctTxt(a*100)+" / "+pctTxt(b*100);
+  $("lgUnit").textContent=coded?"by code":lg(M.unit,M.run);
+  $("lgFixed").textContent=coded?"by code":lg(M.setup,M.otherFixed);
   $("chips").innerHTML=MARGIN_OPTIONS.map(o=>`<button type="button" data-m="${o*100}" aria-pressed="${Math.abs(r.unitMargin-o)<1e-9}">${o*100}%</button>`).join("");
   const tag=m=>m===null?'<span class="tag none">none</span>':`<span class="tag">${pctTxt(m*100)}</span>`;
   const line=(label,netTxt,m,sellTxt,perUnit,total,cls)=>`<tr class="${cls||""}"><td>${label}</td><td>${netTxt}</td><td>${m===undefined?"":tag(m)}</td><td>${sellTxt}</td><td>${unit(perUnit)}</td><td>${money(total)}</td></tr>`;
   $("build").innerHTML=
-    line("Unit cost",unit(r.net.unit)+" /unit",r.unitMargin,unit(r.sell.unit)+" /unit",r.sell.unit,r.sell.unit*q)+
-    line("Run charge",unit(r.net.run)+" /unit",r.unitMargin,unit(r.sell.run)+" /unit",r.sell.run,r.sell.run*q)+
-    line("Setup",money(r.net.setup),r.fixedMargin,money(r.sell.setup),r.sell.setup/q,r.sell.setup)+
-    line("Other fixed",money(r.net.otherFixed),r.fixedMargin,money(r.sell.otherFixed),r.sell.otherFixed/q,r.sell.otherFixed)+
+    line(coded?`Unit (${pairOf("c_unit")})`:"Unit cost",unit(r.net.unit)+" /unit",M.unit,unit(r.sell.unit)+" /unit",r.sell.unit,r.sell.unit*q)+
+    line(coded?`Run charge (${pairOf("c_run")})`:"Run charge",unit(r.net.run)+" /unit",M.run,unit(r.sell.run)+" /unit",r.sell.run,r.sell.run*q)+
+    line(coded?`Setup (${pairOf("c_setup")})`:"Setup",money(r.net.setup),M.setup,money(r.sell.setup),r.sell.setup/q,r.sell.setup)+
+    line(coded?`Other fixed (${pairOf("c_other")})`:"Other fixed",money(r.net.otherFixed),M.otherFixed,money(r.sell.otherFixed),r.sell.otherFixed/q,r.sell.otherFixed)+
     line("Subtotal (before shipping)",money(r.costBeforeShipping),undefined,"",r.unitPriceBeforeShipping,r.priceBeforeShipping,"strong top")+
     line("Shipping",money(r.net.shipping),null,money(r.sell.shipping),r.shippingPerUnit,r.sell.shipping)+
     line("Total",money(r.costBeforeShipping+r.net.shipping),undefined,"",r.finalUnitPrice,r.totalPrice,"strong top");
@@ -176,17 +211,20 @@ function render(){
   const rows=[["Unit sell price",c=>unit(c.sell.unit)],["Run charge sell price",c=>unit(c.sell.run)],["Unit price before shipping",c=>unit(c.unitPriceBeforeShipping)],
     ["Final unit price",c=>unit(c.finalUnitPrice),"strong top"],["Total price",c=>money(c.totalPrice),"strong"],["Margin amount",c=>money(c.marginAmount),"top"],["Overall margin",c=>pctTxt(c.overallMarginPct)]];
   $("cmp").innerHTML=rows.map(([label,f,c])=>`<tr class="${c||""}"><td>${label}</td>${cols.map(([o,col])=>`<td${sel(o)}>${f(col)}</td>`).join("")}</tr>`).join("");
-  try{localStorage.setItem(KEY,JSON.stringify(Object.fromEntries(IDS.map(id=>[id,$(id).value]))))}catch(e){}
+  try{localStorage.setItem(KEY,JSON.stringify(Object.assign(Object.fromEntries(IDS.map(id=>[id,$(id).value])),{_cur:opt.cur,_mode:opt.mode})))}catch(e){}
 }
-const fill=d=>IDS.forEach(id=>{$(id).value=d[id]??""});
+const fill=d=>IDS.forEach(id=>{$(id).value=d[id]??CODE_DEF[id]??""});
 let saved=null;try{saved=JSON.parse(localStorage.getItem(KEY)||"null")}catch(e){}
 fill(saved&&typeof saved==="object"?saved:EXAMPLE);
-IDS.forEach(id=>$(id).addEventListener("input",render));
+if(saved&&saved._cur==="USD")opt.cur="USD";if(saved&&saved._mode==="coded")opt.mode="coded";
+$("curChips").addEventListener("click",e=>{const b=e.target.closest("button");if(b){opt.cur=b.dataset.cur;render()}});
+$("modeChips").addEventListener("click",e=>{const b=e.target.closest("button");if(b){opt.mode=b.dataset.mode;render()}});
+IDS.forEach(id=>{$(id).addEventListener("input",render);$(id).addEventListener("change",render)});
 $("form").addEventListener("submit",e=>e.preventDefault());
 $("chips").addEventListener("click",e=>{const b=e.target.closest("button");if(b){$("mUnit").value=b.dataset.m;render()}});
 $("example").onclick=()=>{fill(EXAMPLE);render()};
 $("defaults").onclick=()=>{$("mUnit").value=40;$("mFixed").value=20;render()};
-$("clear").onclick=()=>{fill({mUnit:40,mFixed:20});render();$("qty").focus()};
+$("clear").onclick=()=>{fill(Object.assign({mUnit:40,mFixed:20},CODE_DEF));render();$("qty").focus()};
 $("page").hidden=false;render();
 });
 </script>
