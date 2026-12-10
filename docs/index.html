@@ -64,7 +64,7 @@ APP.ready.then(()=>{
   $("hello").textContent="Hello, "+(m.name||m.email).split(/[\s(]/)[0];
   const TOOL=k=>APP.TOOLS.find(t=>t.k===k),href=k=>APP.toolHref(TOOL(k));
   // tools with a snapshot below; the rest are plain tiles
-  const SNAP_TOOLS=["sales","performance","projects","clients","acceptance"].filter(k=>TOOL(k)&&TOOL(k).ready&&(APP.isAdmin||lv(k)!=="none"));
+  const SNAP_TOOLS=["sales","performance","projects","clients","acceptance"].filter(k=>TOOL(k)&&TOOL(k).ready&&(APP.isAdmin||lv(k)!=="none"||(k==="acceptance"&&APP.salesTeam)));
   const tiles=APP.TOOLS.filter(t=>!SNAP_TOOLS.includes(t.k)&&(APP.isAdmin||lv(t.k)!=="none")).map(t=>{
     const l=lv(t.k);
     const badge=t.ready?`<span class="ap-pill ${l}">${t.everyone?"Everyone":t.readOnly?"Read":l==="full"?"Full access":"Limited access"}</span>`:`<span class="ap-pill">Coming soon</span>`;
@@ -195,7 +195,7 @@ APP.ready.then(()=>{
       const st={todo:0,sent:0,replied:0,quote:0,ordered:0,closed:0};list.forEach(o=>{const s=o.status||"todo";st[s in st?s:"closed"]++});
       return {full,due:mine.filter(o=>o.status==="sent"&&o.nextFollowUp&&o.nextFollowUp<=TODAY).length,season:cur?cur.name:"",
         until:cur&&cur.outreachEnd?new Date(cur.outreachEnd+"T12:00").toLocaleDateString("en-CA",{month:"short",day:"numeric"}):"",st}},
-    async acceptance(){const full=lv("acceptance")==="full";
+    async acceptance(){const full=lv("acceptance")==="full"||!!APP.salesTeam;
       const s=await (full?db.collection("acceptances"):db.collection("acceptances").where("salesRep","==",NAME)).get();
       const st={draft:0,sent:0,accepted:0,paid:0};let paidMonth=0;
       s.docs.forEach(d=>{const a=d.data();if(a.status in st)st[a.status]++;if(a.status==="paid"&&String(a.paidAt||a.updatedAt||"").startsWith(MONTH))paidMonth++});

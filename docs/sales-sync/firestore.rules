@@ -156,6 +156,17 @@ service cloud.firestore {
         && request.resource.data.owner is string && request.resource.data.owner.size() > 3;
     }
     function salesManager() { return isManager() && 'sales' in myDepts(); }
+    // the sales team: admins, anyone with Sales Navigator or Order Acceptance access, the sales manager, and people in
+    // the Sales department. They share quotes (and the invoices made from them) with each other.
+    // (kept short: one read of the member record, so it stays within the rules' evaluation limit)
+    function salesTeam() {
+      return isAdmin() || (isMember() && salesMember(m()));
+    }
+    function salesMember(r) {
+      return r.get('access', {}).get('acceptance', 'none') != 'none' || r.get('access', {}).get('sales', 'none') != 'none'
+        || r.get('dept', '') == 'sales' || (r.get('role', '') == 'manager' && 'sales' in r.get('departments', []))
+        || deptOfPerson(email()) == 'sales';
+    }
     match /salesLeads/{id} {
       allow read: if perf() == 'full' || salesManager() || (perf() == 'limited' && resource.data.owner == email());
       allow create: if manualAdd() && (request.resource.data.email == id || request.resource.data.phoneKey == id);
@@ -187,24 +198,20 @@ service cloud.firestore {
     // terms/v{n}: published Terms & Conditions versions. Never changed or deleted once published,
     // so it is always clear which version a client accepted.
     match /terms/{id} {
-      allow read: if level('acceptance') != 'none';
+      allow read: if level('acceptance') != 'none' || salesTeam();
       allow create: if full('acceptance');
       allow update, delete: if false;
     }
     // acceptances/{token}: order + terms snapshot for the client page accept/?id=<token>.
     // The token is long and random, so "get" is open to whoever has the link (no listing).
-    // Staff: full = all, limited = their own invoices (salesRep == their name).
+    // Staff: the whole sales team (salesTeam()).
     // Once accepted, staff can only change status/payment fields, never the acceptance record itself.
     // The client (not signed in) can do exactly one thing: accept a sent order with their name and the server time.
-    function staffAcc() {
-      return full('acceptance') || (limited('acceptance') && resource.data.salesRep == myName()
-        && request.resource.data.salesRep == myName());
-    }
+    function staffAcc() { return salesTeam(); }
     match /acceptances/{id} {
       allow get: if true;
-      allow list: if full('acceptance') || (limited('acceptance') && resource.data.salesRep == myName());
-      allow create: if (full('acceptance') || (limited('acceptance') && request.resource.data.salesRep == myName()))
-        && request.resource.data.status == 'draft' && id.size() >= 20;
+      allow list: if salesTeam();
+      allow create: if salesTeam() && request.resource.data.status == 'draft' && id.size() >= 20;
       allow update: if (staffAcc()
           && (!(resource.data.status in ['accepted', 'paid'])
               || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'paidAt', 'paidBy', 'payment', 'history', 'updatedAt', 'updatedBy']))
@@ -220,15 +227,14 @@ service cloud.firestore {
       allow delete: if full('acceptance') && !(resource.data.status in ['accepted', 'paid']);
     }
     // quotes/{token}: a quotation for the client page quote/?id=<token> (same idea as acceptances: open "get" by
-    // the long random link, no listing). Staff: full = all, limited = their own (salesRep == their name).
+    // the long random link, no listing). Open to the whole sales team (salesTeam()).
     // The client can do exactly one thing: accept a sent quote with their name and the server time.
     // Once accepted, staff can only turn it into an invoice (status/invoice fields/history).
     match /quotes/{id} {
       allow get: if true;
-      allow list: if full('acceptance') || (limited('acceptance') && resource.data.salesRep == myName());
-      allow create: if (full('acceptance') || (limited('acceptance') && request.resource.data.salesRep == myName()))
-        && request.resource.data.status == 'draft' && id.size() >= 20;
-      allow update: if (staffAcc()
+      allow list: if salesTeam();
+      allow create: if salesTeam() && request.resource.data.status == 'draft' && id.size() >= 20;
+      allow update: if (salesTeam()
           && (!(resource.data.status in ['accepted', 'invoiced'])
               || (request.resource.data.status in ['accepted', 'invoiced']
                   && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'invoiceId', 'invoiceNumber', 'history', 'updatedAt', 'updatedBy'])))
@@ -241,14 +247,12 @@ service cloud.firestore {
           && request.resource.data.acceptedName.size() >= 2 && request.resource.data.acceptedName.size() <= 100
           && request.resource.data.acceptedAt == request.time
           && request.resource.data.acceptedUserAgent is string && request.resource.data.acceptedUserAgent.size() <= 300);
-      allow delete: if full('acceptance') && !(resource.data.status in ['accepted', 'invoiced']);
+      allow delete: if (full('acceptance') || isAdmin()) && !(resource.data.status in ['accepted', 'invoiced']);
     }
-    // quoteInternal/{token}: what stays inside the company (supplier numbers per product line). Staff only.
+    // quoteInternal/{token}: what stays inside the company (supplier numbers per product line). Sales team only.
     match /quoteInternal/{id} {
-      allow read: if full('acceptance') || (limited('acceptance') && resource.data.salesRep == myName());
-      allow create: if full('acceptance') || (limited('acceptance') && request.resource.data.salesRep == myName());
-      allow update: if full('acceptance') || (limited('acceptance') && resource.data.salesRep == myName() && request.resource.data.salesRep == myName());
-      allow delete: if full('acceptance');
+      allow read, create, update: if salesTeam();
+      allow delete: if full('acceptance') || isAdmin();
     }
   }
 }

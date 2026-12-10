@@ -170,7 +170,8 @@ function renderVersions(){
 // ---------- client acceptance ----------
 // acceptances/{random token}: a snapshot of the invoice + terms the client sees at accept/?id=<token>.
 // Only the invoice's own sales rep sends it (from their own Gmail, two-click approval); others can only prepare it.
-const SALES=APP.level("sales"),MYNAME=me.name||me.email,ACC_FULL=FULL;
+// the whole sales team shares quotes and the invoices made for clients (see salesTeam() in the rules)
+const SALES=APP.level("sales"),MYNAME=me.name||me.email,ACC_FULL=FULL||!!APP.salesTeam;
 let ACC=[],ORD=[],SCFG={customerTaxPct:0,quoteStatus:"Quote",cancelledStatus:"Cancelled"},accLoaded=false;
 const ST_L={draft:"Prepared",sent:"Sent · waiting",accepted:"Accepted",paid:"Paid",cancelled:"Withdrawn"};
 const PROV={stripe:"Stripe",square:"Square"};
@@ -337,7 +338,7 @@ const blankLine=()=>({id:lineId(),name:"",productId:"",supplierNo:"",color:"",si
 function nextQuoteNo(){const y=new Date().getFullYear(),re=new RegExp("^Q-"+y+"-(\\d+)$");
   const n=Math.max(0,...QUOTES.map(q=>{const m=re.exec(q.quoteNumber||"");return m?+m[1]:0}));return `Q-${y}-${String(n+1).padStart(3,"0")}`}
 const isQRep=q=>q.salesRep===MYNAME;
-const canEditQ=q=>ACC_FULL||isQRep(q);
+const canEditQ=q=>true;   // open to the whole sales team
 const clientOf=q=>{const b=q.billTo||{},s=q.shipTo||{};return {name:b.name||s.name||"",company:b.company||s.company||"",email:b.email||s.email||""}};
 function renderQuotes(){
   const el=$("#v-quotes");
@@ -447,7 +448,7 @@ async function openQuote(id,preset){
       else await db.collection("quotes").doc(qid).update(Object.assign(data,{updatedAt:now,updatedBy:me.email,history:[...((q0||{}).history||[]),{at:now,by:MYNAME,what:q0&&q0.status==="sent"?"Edited after sending (the client sees the new version)":"Edited"}]}));
       await db.collection("quoteInternal").doc(qid).set({salesRep:data.salesRep,supplierNos:sup,updatedAt:now});
       dirty=false;if(!quiet)APP.toast("Quote saved");return true}
-    catch(x){derr(x&&x.code==="permission-denied"?"You don't have permission to save this quote (limited access: only your own quotes, with your name as the rep).":"Couldn't save. Try again.");return false}};
+    catch(x){derr(x&&x.code==="permission-denied"?"The database didn't allow this. If quotes are new, publish the updated database rules (Sales Sync setup page → Copy database rules → Firebase → Rules → Publish).":"Couldn't save. Try again.");return false}};
   if($("#q-save"))$("#q-save").onclick=async()=>{if(await save()){close();openQuote(qid)}};
   $("#q-prev").onclick=()=>{const d=pack().data;QuoteDoc.print(QuoteDoc.html(d,company(),{kind:"quote"}),`Quote ${d.quoteNumber}`)||derr("Allow pop-ups to preview and save the PDF.")};
   if($("#q-dup"))$("#q-dup").onclick=()=>{close();openQuoteCopy(F)};
@@ -472,11 +473,10 @@ const bindTo=()=>{const s=$("#e-to-sel"),w=$("#e-to-wrap"),i=$("#e-to");if(!s)re
 const toValue=()=>{const s=$("#e-to-sel");return (s&&s.value!=="__other"?s.value:($("#e-to")||{}).value||"").trim().toLowerCase()};
 function sendQuote(id){
   const q=QUOTES.find(x=>x._id===id);if(!q){setTimeout(()=>sendQuote(id),300);return}
-  const c=clientOf(q),first=String(c.name||"").trim().split(/\s+/)[0]||"there",viaGmail=isQRep(q)&&GMAIL.available();
+  const c=clientOf(q),first=String(c.name||"").trim().split(/\s+/)[0]||"there",viaGmail=GMAIL.available();
   const subject=`Quotation ${q.quoteNumber} from ${company().name||"Aurora Promotions"}`;
   const text=`Hi ${first},\n\nThank you for your interest. Please find your quotation ${q.quoteNumber} here:\n${quoteUrl(id)}\n\nYou can review it, save it as a PDF and accept it online from that page.${q.validUntil?` The quote is valid until ${QuoteDoc.fmtD(q.validUntil)}.`:""}\n\nIf anything needs changing, just reply to this email.\n\nBest regards,\n${q.salesRep||MYNAME}\n${company().name||"Aurora Promotions"}`;
   const close=drawer(`Send quote ${esc(q.quoteNumber)}`,`
-    ${!isQRep(q)?`<div class="banner"><p><b>Only ${esc(q.salesRep)} can send this from their Gmail.</b> You can still open it in Gmail or copy the link.</p></div>`:""}
     <fieldset><legend>Email</legend>${toPicker([q.shipTo&&q.shipTo.email,q.billTo&&q.billTo.email],c.email)}
       <label class="ap-field" style="margin-top:8px"><span>Subject</span><input id="e-sub" value="${esc(subject)}"></label>
       <label class="ap-field" style="margin-top:8px"><span>Message</span><textarea id="e-body" style="min-height:220px">${esc(text)}</textarea></label>

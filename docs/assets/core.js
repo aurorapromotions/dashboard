@@ -92,11 +92,12 @@ function signInScreen(auth){
 function allowedHere(){
   if(PAGE.tool==="home")return true;
   if(PAGE.tool==="team")return APP.isAdmin||APP.isManager;
+  if(PAGE.tool==="acceptance"&&APP.salesTeam)return true;
   return APP.level(PAGE.tool)!=="none";
 }
 function renderBar(){
   // Projects is a tab of Team Performance, so it has no menu link of its own for people who can open Team Performance
-  const links=TOOLS.filter(t=>t.ready&&APP.level(t.k)!=="none"&&!(t.k==="projects"&&APP.level("performance")!=="none")).map(t=>[t.k,t.l,t.href]);
+  const links=TOOLS.filter(t=>t.ready&&(APP.level(t.k)!=="none"||(t.k==="acceptance"&&APP.salesTeam))&&!(t.k==="projects"&&APP.level("performance")!=="none")).map(t=>[t.k,t.l,t.href]);
   if(APP.isAdmin||APP.isManager)links.push(["team","Team & Access","team/"]);
   const m=APP.member;
   const b=document.createElement("header");b.className="ap-bar";
@@ -113,6 +114,8 @@ function signOut(){
 function admit(m,resolve){
   APP.member=Object.assign({access:{}},m);APP.isAdmin=m.role==="admin";
   APP.isManager=m.role==="manager";APP.myDepts=Array.isArray(m.departments)?m.departments:[];
+  // the sales team shares quotes in Order Acceptance (same test as salesTeam() in the database rules)
+  APP.salesTeam=APP.isAdmin||APP.level("acceptance")!=="none"||APP.level("sales")!=="none"||(APP.isManager&&APP.myDepts.includes("sales"))||APP.member.dept==="sales";
   if(!allowedHere()){blocked(PAGE.tool==="team"?"Only admins can manage the team.":"You don't have access to this tool. Ask an admin if you need it.",true);return}
   // inside another page (Projects in Team Performance): no top bar
   if(new URLSearchParams(location.search).has("embed"))document.body.classList.add("ap-embed");else renderBar();
