@@ -174,6 +174,11 @@ const DEF={
   people:{},targets:{},
 };
 let loadOlderLeads=()=>{};
+// INDEX_MODE: the lead list comes from the compact daily list the Sales Sync helper builds (salesIndex), so opening
+// this page reads a few documents instead of every lead and message. Each lead carries its own conversation summary.
+let INDEX_MODE=false;
+const torDay=(d=new Date())=>new Intl.DateTimeFormat("en-CA",{timeZone:"America/Toronto",year:"numeric",month:"2-digit",day:"2-digit"}).format(d);
+const pipes=x=>String(x||"").split("|");
 let RAW_SET={},SET=structuredClone(DEF),NAMES={},MEMBERS=[],ACT=[],LEADS=[],EVENTS=[],RAW_LEADS=[],RAW_EVENTS=[];
 // "Not leads" (suppliers, team members on other addresses…): hidden here at once; the Sales Sync helper
 // skips them from then on and deletes what it already saved. Entries are emails, +phones or domains.
@@ -544,6 +549,8 @@ const CHANNELS=["Gmail","GHL SMS","GHL email"];
 const chOf=e=>e.channel==="ghl"?(e.kind==="sms"?"GHL SMS":"GHL email"):e.channel==="gmail"?"Gmail":null;
 let CH={src:null,map:{}};
 function channelsOf(l){
+  if(INDEX_MODE&&l.sumV){const lt=l.latest||{},sent=(l.sent||[]).map(pipes).filter(x=>x[2]==="m"),lo=sent[sent.length-1];
+    return {counts:l.channels||{},now:lt.ch||null,nowAt:lt.at||"",lastIn:l.lastInCh||null,lastOut:l.lastOutCh||(lo?lo[1]:null),lastOutAt:lo?lo[0]:"",evs:[]}}
   if(CH.src!==EVENTS){const m={};
     EVENTS.forEach(e=>{(m[e.leadKey]||(m[e.leadKey]={counts:{},now:null,nowAt:"",lastIn:null,lastInAt:"",lastOut:null,lastOutAt:"",evs:[]})).evs.push(e);
       const c=e.kind==="form"?null:chOf(e);if(!c)return;
@@ -571,6 +578,9 @@ function isAutoMsg(e,regAt){
 function responsesOf(l){
   const reg=leadDate(l),evs=channelsOf(l).evs||[];
   const out=[];let pend=null;
+  if(INDEX_MODE&&l.sumV){(l.responses||[]).map(pipes).forEach(([kind,i,o,ic,oc])=>{if(i)out.push({kind,in:i,out:o||"",inCh:ic||null,outCh:oc||null})});
+    if(reg&&!out.some(r=>r.kind==="first"))out.unshift({kind:"first",in:reg,out:l.firstOutAt||""});
+    return out.map(r=>{const ms=(r.out?new Date(r.out):new Date())-new Date(r.in);return Object.assign(r,{ms,onTime:r.out?ms<=RESP_TARGET():ms<=RESP_TARGET()?null:false})})}
   if(!evs.length&&reg)out.push({kind:"first",in:reg,out:l.firstOutAt||"",inCh:null,outCh:null});
   evs.forEach(e=>{
     if(e.dir==="in"){if(!pend)pend={kind:e.kind==="form"?"first":"reply",in:e.at,inCh:e.kind==="form"?null:chOf(e)}}
@@ -625,12 +635,12 @@ function syncLine(){
   const part=(n,x)=>!x||x.off?"":x.ok?`${n} ✓`:`<span class="late">${n}: problem</span>`;
   const rows=list.map(y=>{const ago=Date.now()-new Date(y.at),late=ago>26*36e5;
     const prob=[y.gmail,y.ghl,y.saved].filter(x=>x&&!x.ok).map(x=>esc(x.msg||"")).join(" · ");
-    return `<b>${esc(y.mailbox||"")}</b>: checked <b class="${late?"late":""}">${hours(ago)} ago</b> · ${[part("Gmail",y.gmail),part("GoHighLevel",y.ghl)].filter(String).join(" · ")}${FULL&&y.gmail&&y.gmail.msg?` <small>(${esc(y.gmail.msg)})</small>`:""}${y.catchingUp?' · catching up on history (runs every 15 minutes until done)':""}${late?' · <span class="late">should update every day at 9 AM (Handbook → Sales Sync)</span>':""}${FULL&&prob?` <small>(${prob})</small>`:""}`});
+    return `<b>${esc(y.mailbox||"")}</b>: checked <b class="${late?"late":""}">${hours(ago)} ago</b> · ${[part("Gmail",y.gmail),part("GoHighLevel",y.ghl)].filter(String).join(" · ")}${FULL&&y.gmail&&y.gmail.msg?` <small>(${esc(y.gmail.msg)})</small>`:""}${y.catchingUp?' · catching up on history (runs every 15 minutes until done)':""}${late?' · <span class="late">should update every day at 10 AM EST (Handbook → Sales Sync)</span>':""}${FULL&&prob?` <small>(${prob})</small>`:""}`});
   if(FULL)SET.salesMailboxes.filter(b=>!seen.has(b.email)).forEach(b=>rows.push(`<b>${esc(b.email)}</b>: <span class="late">not connected yet</span> · <a href="../sales-sync/">set it up</a>`));
   const lastAt=syncList().map(y=>y.at).sort().pop()||"";
   const asked=SET.refreshRequestedAt&&(!lastAt||SET.refreshRequestedAt>lastAt);
-  const head=asked?`<b>↻ Updating…</b> asked ${hours(Date.now()-new Date(SET.refreshRequestedAt))} ago${SET.refreshRequestedBy?` by ${esc(first(SET.refreshRequestedBy))}`:""}; new data appears here in about 1–5 minutes.`
-    :`${lastAt?`<b>Last updated ${esc(fmtDT(lastAt))}</b>. `:""}Updates automatically every day at 9 AM EST. Click <b>↻ Refresh</b> for the latest.`;
+  const head=asked?`<b>↻ Updating…</b> asked ${hours(Date.now()-new Date(SET.refreshRequestedAt))} ago${SET.refreshRequestedBy?` by ${esc(first(SET.refreshRequestedBy))}`:""}; new data appears here in about 5–10 minutes.`
+    :`${lastAt?`<b>Last updated ${esc(fmtDT(lastAt))}</b>. `:""}Updates automatically every day at 10 AM EST. Click <b>↻ Refresh</b> for the latest.`;
   return `<p class="hint" style="margin:0 0 12px;line-height:1.7">${head}${FULL&&rows.length?"<br>"+rows.join("<br>"):""}</p>`;
 }
 function salesBlock(){
@@ -662,6 +672,9 @@ function statusCell(l){
 }
 // the newest message in the conversation: who, where, when and how it starts
 function latestMsg(l){
+  if(INDEX_MODE&&l.sumV){const e=l.latest||{};if(!e.at)return '<span class="hint">No messages yet</span>';
+    const who=e.dir==="in"?"⬅ Client":"➡ "+(first(e.by||l.owner)||"Rep"),text=e.text||"";
+    return `<b>${esc(who)}</b> ${e.ch?`<span class="ch">${esc(chShort(e.ch))}</span>`:""}${when2(e.at)}${text?`<small style="color:var(--ink-2)">“${esc(text.slice(0,90))}${text.length>90?"…":""}”</small>`:""}`}
   const evs=(channelsOf(l).evs||[]).filter(e=>e.kind!=="form");
   const e=evs[evs.length-1];
   if(!e){const t=[l.lastInAt&&l.lastInAt!==leadDate(l)?{at:l.lastInAt,who:"Client"}:null,l.lastOutAt?{at:l.lastOutAt,who:first(l.owner)||"Rep"}:null].filter(Boolean).sort((a,b)=>String(b.at).localeCompare(String(a.at)))[0];
@@ -706,7 +719,7 @@ function renderSales(){
           <td style="max-width:260px">${latestMsg(l)}</td>
           <td>${statusCell(l)}${canSetStatus(l)&&l.status!=="notlead"?`<button class="ap-link nl-btn" data-notlead="${esc(l._id)}" title="Spam, supplier, test, wrong number…">Not a lead</button>`:""}</td></tr>`}).join("")}</tbody></table></div>`
         :`<div class="empty" style="padding:18px 0">${view==="need"?"Nothing needs action. 🎉":view==="closed"?"No closed leads yet.":"No open leads."}</div>`}
-        ${SALESVIEW&&!olderLoaded?`<p class="hint" style="margin:10px 0 0">Showing leads with activity in the last 4 months. <button class="ap-link" type="button" data-older>Load older leads</button></p>`:""}
+        ${SALESVIEW&&!olderLoaded&&!INDEX_MODE?`<p class="hint" style="margin:10px 0 0">Showing leads with activity in the last 4 months. <button class="ap-link" type="button" data-older>Load older leads</button></p>`:""}
         <p class="hint" style="margin:10px 0 0">Leads come from lead emails in Gmail ("New lead from Meta / Google / …") and <b>+ Add lead</b>; other emails that look like new enquiries wait in <b>To check</b>. GoHighLevel adds its SMS and emails to those leads. Irrelevant? Click <b>Not a lead</b> (undo it under Closed). Times are Toronto time (EST). Click a lead for the full conversation and to mark it won, lost or paused. "Follow-up due" is an optional reminder; the rep's reply time is what's measured (on time = within ${RESP_TARGET()/36e5} h). GoHighLevel's automatic messages don't count as the rep's.</p></div></section>`;
 }
 // a short summary of the conversation so far (the AI one from the helper when it's switched on)
@@ -728,7 +741,9 @@ function autoSummary(l,ev){
   return s.filter(Boolean).join(" ");
 }
 async function openLead(id){
-  const l=LEADS.find(x=>x._id===id)||NOT_LEADS.find(x=>x._id===id)||TO_CHECK.find(x=>x._id===id);if(!l)return;
+  let l=LEADS.find(x=>x._id===id)||NOT_LEADS.find(x=>x._id===id)||TO_CHECK.find(x=>x._id===id);if(!l)return;
+  // the daily list keeps a short version of each lead: read the whole lead (full form details, AI summary) on open
+  if(INDEX_MODE){try{const d=await db.doc("salesLeads/"+id).get();if(d.exists)l=Object.assign({},l,d.data(),{_id:id})}catch(e){}}
   const dom=(String(l._id).split("@")[1]||"").toLowerCase(),x=nextStep(l),st=leadState(l);
   const w=l.firstOutAt&&leadDate(l)?new Date(l.firstOutAt)-new Date(leadDate(l)):null;
   const f=(k,v)=>`<label class="ap-field"><span>${k}</span><div class="ro">${v}</div></label>`;
@@ -774,7 +789,9 @@ async function openLead(id){
   if($("#nl-one"))$("#nl-one").onclick=()=>mark(l._id);
   if($("#ml-del")){let armed=false;$("#ml-del").onclick=async()=>{if(!armed){armed=true;$("#ml-del").textContent="Click again to delete";return}
     try{const ev=await db.collection("salesEvents").where("leadKey","==",l._id).get();const b=db.batch();
-      ev.docs.forEach(d=>{if(d.data().manual)b.delete(d.ref)});b.delete(db.collection("salesLeads").doc(l._id));await b.commit();close();APP.toast("Lead deleted")}
+      ev.docs.forEach(d=>{if(d.data().manual)b.delete(d.ref)});b.delete(db.collection("salesLeads").doc(l._id));await b.commit();
+      if(INDEX_MODE){DELETED.add(l._id);mergeLeads();db.doc("settings/performance").update({refreshRequestedAt:new Date().toISOString(),refreshRequestedBy:me}).catch(()=>{})}
+      close();APP.toast("Lead deleted")}
     catch(e){APP.toast(err(e))}}}
   if($("#nl-dom"))$("#nl-dom").onclick=()=>mark(dom);
   $("#drawer-root").querySelectorAll("[data-confirm]").forEach(b=>b.onclick=()=>{close();confirmLead(b.dataset.confirm)});
@@ -783,7 +800,7 @@ async function openLead(id){
     const k=b.dataset.st,note=k==="active"?"":(($("#st-note")||{}).value||"").trim().slice(0,200);
     const until=k==="paused"?(($("#st-until")||{}).value||""):"";
     if(k==="paused"&&until&&until<TODAY){APP.toast("Pick a date from today on.");return}
-    try{await db.collection("salesLeads").doc(l._id).update({status:k,statusAt:new Date().toISOString(),statusBy:me,statusNote:note,statusUntil:until});
+    try{await setStatus(l._id,{status:k,statusAt:new Date().toISOString(),statusBy:me,statusNote:note,statusUntil:until});
       close();APP.toast(k==="active"?"Lead reopened":k==="paused"?`Follow-ups paused${until?` until ${shortD(until+"T12:00")}`:""}`:`Marked as ${STATE_LABEL[k]}`)}
     catch(e){APP.toast(e&&e.code==="permission-denied"?"Couldn't change it: the database rules need updating (Handbook → Sales Sync).":err(e))}
   });
@@ -798,21 +815,27 @@ async function openLead(id){
   }catch(e){const t=$("#lead-tl");if(t)t.innerHTML='<div class="hint">Couldn\'t load the conversation.</div>';if(!l.summary&&$("#lead-sum"))$("#lead-sum").textContent=autoSummary(l,[])}
 }
 
-// Refresh: leaves a note the Sales Sync helper checks every minute; it then brings in the newest emails and SMS
+// Refresh: leaves a note the Sales Sync helper checks every 5 minutes; it then brings in the newest emails and SMS
 async function requestRefresh(btn){
   const lastAt=syncList().map(y=>y.at).sort().pop()||"";
   if(SET.refreshRequestedAt&&(!lastAt||SET.refreshRequestedAt>lastAt)&&Date.now()-new Date(SET.refreshRequestedAt)<10*60e3){APP.toast("Already updating. New data appears in a few minutes.");return}
   btn.disabled=true;
-  try{await db.doc("settings/performance").update({refreshRequestedAt:new Date().toISOString(),refreshRequestedBy:me});APP.toast("Refreshing… new data appears in about 1–5 minutes")}
+  try{await db.doc("settings/performance").update({refreshRequestedAt:new Date().toISOString(),refreshRequestedBy:me});APP.toast("Refreshing… new data appears in about 5–10 minutes")}
   catch(e){btn.disabled=false;APP.toast(e&&e.code==="permission-denied"?"Couldn't refresh: the database rules need updating (Sales Sync setup page).":err(e))}
 }
+// status changes also save their day (statusDay), so the page shows them on top of the daily list straight away
+let OVERLAY={};
+async function setStatus(id,ch){
+  ch.statusDay=torDay();await db.collection("salesLeads").doc(id).update(ch);
+  const cur=RAW_LEADS.find(x=>x._id===id);if(cur){OVERLAY[id]=Object.assign({},OVERLAY[id]||cur,ch);mergeLeads()}
+}
 async function confirmLead(id){
-  try{await db.collection("salesLeads").doc(id).update({status:"active",statusAt:new Date().toISOString(),statusBy:me,statusNote:"",statusUntil:""});
+  try{await setStatus(id,{status:"active",statusAt:new Date().toISOString(),statusBy:me,statusNote:"",statusUntil:""});
     APP.toast("Added to your leads ✓")}
   catch(e){APP.toast(e&&e.code==="permission-denied"?"Couldn't change it: the database rules need updating (Sales Sync setup page).":err(e))}
 }
 async function markNotLead(id){
-  try{await db.collection("salesLeads").doc(id).update({status:"notlead",statusAt:new Date().toISOString(),statusBy:me,statusNote:"",statusUntil:""});
+  try{await setStatus(id,{status:"notlead",statusAt:new Date().toISOString(),statusBy:me,statusNote:"",statusUntil:""});
     APP.toast("Marked as not a lead. Undo: Closed → open it → Reopen")}
   catch(e){APP.toast(e&&e.code==="permission-denied"?"Couldn't change it: the database rules need updating (Sales Sync setup page).":err(e))}
 }
@@ -858,7 +881,7 @@ function openAddLead(){
     const owner=$("#al-owner").value||me,details=v("#al-details").slice(0,1200);
     const lead={manual:true,addedBy:me,owner,name:name.slice(0,120),email,phone:phone.slice(0,40),phoneKey:pk,company:v("#al-company").slice(0,150),source:source.slice(0,60),details,
       registeredAt:at,firstInAt:at,lastInAt:at,lastInVia:source.slice(0,60),firstOutAt:"",firstResponseAt:"",lastOutAt:"",lastOutVia:"",lastReplyAt:"",
-      replies:0,followups:0,outAt:[],autoCount:0,lastAutoAt:"",messageCount:1,needsReply:true,knownBefore:false,backfillDone:[],createdAt:now,updatedAt:now};
+      replies:0,followups:0,outAt:[],autoCount:0,lastAutoAt:"",messageCount:1,needsReply:true,knownBefore:false,backfillDone:[],createdAt:now,updatedAt:now,statusDay:torDay()};
     const ev={manual:true,addedBy:me,owner,leadKey:key,at,channel:"manual",dir:"in",kind:"form",auto:false,firstContact:true,subject:"",via:source.slice(0,60),snippet:"",details};
     $("#al-save").disabled=true;
     try{const b=db.batch();b.set(db.collection("salesLeads").doc(key),lead);b.set(db.collection("salesEvents").doc("man_"+Date.now().toString(36)+Math.random().toString(36).slice(2,8)),ev);await b.commit();
@@ -1045,23 +1068,46 @@ else{
   if(MGR&&MYD.length)db.collection("activity").where("dept","in",MYD.slice(0,10)).onSnapshot(snap=>{team=snap.docs.map(d=>Object.assign({},d.data(),{_id:d.id})).filter(a=>a.date>=since);merge()},()=>{});
 }
 // sales tracking (written only by the connector): managers see all, the mailbox owner sees their own
-// leads with activity in the last 4 months (every document loaded counts against the database's daily limit);
-// "Load older leads" fetches the rest once, on request
-const leadSince=(()=>{const d=new Date();d.setDate(d.getDate()-120);return d.toISOString()})();
-let LIVE_LEADS=[],OLD_LEADS=[],olderLoaded=false;
-const mergeLeads=()=>{const m={};[...OLD_LEADS,...LIVE_LEADS].forEach(l=>{m[l._id]=l});RAW_LEADS=Object.values(m);applyNotLeads();refresh()};
-// recent = registered in the last 4 months, or with a message in the last 4 months (lastActivityAt, set by the helper)
-if(SALESVIEW){let byReg=[],byAct=[];const both=()=>{const m={};[...byReg,...byAct].forEach(l=>{m[l._id]=l});LIVE_LEADS=Object.values(m);mergeLeads()};
-  db.collection("salesLeads").where("registeredAt",">=",leadSince).onSnapshot(snap=>{byReg=snap.docs.map(d=>Object.assign({},d.data(),{_id:d.id}));both()},()=>{});
-  db.collection("salesLeads").where("lastActivityAt",">=",leadSince).onSnapshot(snap=>{byAct=snap.docs.map(d=>Object.assign({},d.data(),{_id:d.id}));both()},()=>{});}
-else db.collection("salesLeads").where("owner","==",me).onSnapshot(snap=>{LIVE_LEADS=snap.docs.map(d=>Object.assign({},d.data(),{_id:d.id}));mergeLeads()},()=>{});
+// Sales leads, normally from the compact list the Sales Sync helper builds every day at 10 AM EST and on Refresh
+// (salesIndex: 1–3 documents). Status changes, Not a lead and leads added by hand since then are read on top of it
+// (only leads changed on those days). If the helper hasn't built the list yet, the page loads leads the old way.
+let LIVE_LEADS=[],OLD_LEADS=[],olderLoaded=false,IDX_LEADS=[],RECENT=[];const DELETED=new Set();
+const mergeLeads=()=>{const m={};
+  if(INDEX_MODE)[...IDX_LEADS,...RECENT].forEach(l=>{m[l._id]=l});else [...OLD_LEADS,...LIVE_LEADS].forEach(l=>{m[l._id]=l});
+  Object.keys(OVERLAY).forEach(id=>{if(m[id])m[id]=Object.assign({},m[id],OVERLAY[id])});DELETED.forEach(id=>delete m[id]);
+  RAW_LEADS=Object.values(m);applyNotLeads();refresh()};
+let recentDays="",stopRecent=null;
+function watchRecent(builtAts){
+  // every day from the oldest list build to today (Toronto), at most 10
+  const days=[],end=torDay();let d=new Date(builtAts.sort()[0]||Date.now());
+  for(let i=0;i<40&&torDay(d)<=end;i++){if(!days.includes(torDay(d)))days.push(torDay(d));d=new Date(+d+864e5)}
+  if(!days.includes(end))days.push(end);
+  const key=days.slice(-10).join(",");if(key===recentDays)return;recentDays=key;if(stopRecent)stopRecent();
+  let q=db.collection("salesLeads").where("statusDay","in",days.slice(-10));if(!SALESVIEW)q=q.where("owner","==",me);
+  stopRecent=q.onSnapshot(snap=>{RECENT=snap.docs.map(d=>Object.assign({},d.data(),{_id:d.id}));OVERLAY={};mergeLeads()},()=>{});
+}
+let legacyOn=false;
+function legacyLeads(){if(legacyOn)return;legacyOn=true;INDEX_MODE=false;
+  // leads with activity in the last 4 months; "Load older leads" fetches the rest once, on request
+  const leadSince=(()=>{const d=new Date();d.setDate(d.getDate()-120);return d.toISOString()})();
+  if(SALESVIEW){let byReg=[],byAct=[];const both=()=>{const m={};[...byReg,...byAct].forEach(l=>{m[l._id]=l});LIVE_LEADS=Object.values(m);mergeLeads()};
+    db.collection("salesLeads").where("registeredAt",">=",leadSince).onSnapshot(snap=>{byReg=snap.docs.map(d=>Object.assign({},d.data(),{_id:d.id}));both()},()=>{});
+    db.collection("salesLeads").where("lastActivityAt",">=",leadSince).onSnapshot(snap=>{byAct=snap.docs.map(d=>Object.assign({},d.data(),{_id:d.id}));both()},()=>{});}
+  else db.collection("salesLeads").where("owner","==",me).onSnapshot(snap=>{LIVE_LEADS=snap.docs.map(d=>Object.assign({},d.data(),{_id:d.id}));mergeLeads()},()=>{});
+  // the last 45 days of messages; a lead's full conversation is loaded when it's opened
+  const evSince=(()=>{const d=new Date();d.setDate(d.getDate()-45);return d.toISOString()})();
+  (SALESVIEW?db.collection("salesEvents").where("at",">=",evSince):db.collection("salesEvents").where("owner","==",me)).onSnapshot(snap=>{RAW_EVENTS=snap.docs.map(d=>d.data());applyNotLeads();refresh()},()=>{});
+}
 loadOlderLeads=async btn=>{if(btn)btn.disabled=true;
   try{const snap=await db.collection("salesLeads").get();OLD_LEADS=snap.docs.map(d=>Object.assign({},d.data(),{_id:d.id}));olderLoaded=true;mergeLeads();APP.toast(`All ${OLD_LEADS.length} leads loaded`)}
   catch(e){if(btn)btn.disabled=false;APP.toast(err(e))}};
-// the last 4 months of messages (each document loaded counts against the database's daily limit);
-// a lead's full conversation is loaded when it's opened
-const evSince=(()=>{const d=new Date();d.setDate(d.getDate()-45);return d.toISOString()})();
-(SALESVIEW?db.collection("salesEvents").where("at",">=",evSince):db.collection("salesEvents").where("owner","==",me)).onSnapshot(snap=>{RAW_EVENTS=snap.docs.map(d=>d.data());applyNotLeads();refresh()},()=>{});
+(SALESVIEW?db.collection("salesIndex"):db.collection("salesIndex").where("owner","==",me)).onSnapshot(snap=>{
+  if(snap.empty){if(!INDEX_MODE)legacyLeads();return}   // not built yet (or this rep has no leads yet)
+  if(legacyOn)return;
+  INDEX_MODE=true;const ids=new Set();IDX_LEADS=[];
+  snap.docs.forEach(d=>{const x=d.data();Object.entries(x.leads||{}).forEach(([k,v])=>{if(!ids.has(k)){ids.add(k);IDX_LEADS.push(Object.assign({},v,{_id:k}))}})});
+  watchRecent(snap.docs.map(d=>d.data().builtAt).filter(Boolean));mergeLeads();
+},()=>legacyLeads());
 $("#page").hidden=false;render();
 });
 </script>

@@ -22,7 +22,7 @@
 var CFG = {
   project: 'sales-navigator-1b716',
   backfillDays: 30,        // first run brings in the last 30 days
-  dailyHour: 9,            // the automatic update: every day at 9 AM Toronto time
+  dailyHour: 10,           // the automatic update: every day at 10 AM Toronto time
   catchUpMinutes: 15,      // while still catching up on history, run this often until done
   everyMinutes: 15,
   maxRunMs: 4.5 * 60 * 1000,
@@ -35,17 +35,17 @@ var CFG = {
 
 // ======================= things you run by hand =======================
 
-/** The timers: the daily update at 9 AM Toronto time, and a quick check every minute for the dashboard's Refresh button
+/** The timers: the daily update at 10 AM Toronto time, and a quick check every 5 minutes for the dashboard's Refresh button
  *  (and for catching up on history after an update). */
 function installTriggers_() {
   ScriptApp.getProjectTriggers().forEach(function (t) {
     if (['syncNow', 'checkRefresh'].indexOf(t.getHandlerFunction()) >= 0) ScriptApp.deleteTrigger(t);
   });
   ScriptApp.newTrigger('syncNow').timeBased().atHour(CFG.dailyHour).everyDays(1).inTimezone('America/Toronto').create();
-  ScriptApp.newTrigger('checkRefresh').timeBased().everyMinutes(1).create();
+  ScriptApp.newTrigger('checkRefresh').timeBased().everyMinutes(5).create();
 }
 
-/** Every minute: runs the sync when someone clicked Refresh in the dashboard, or while history is still being caught up. */
+/** Every 5 minutes: runs the sync when someone clicked Refresh in the dashboard, or while history is still being caught up. */
 function checkRefresh() {
   var props = PropertiesService.getScriptProperties(), last = +props.getProperty('lastSyncAt') || 0, s;
   try { s = fsGetMany_(['settings/performance'])['settings/performance'] || {}; } catch (e) { return { ok: false, summary: e.message }; }
@@ -55,7 +55,7 @@ function checkRefresh() {
   return { ok: true, summary: 'nothing to do' };
 }
 
-/** Run this once. Checks everything, turns on the timers (daily 9 AM + Refresh button), does the first sync. */
+/** Run this once. Checks everything, turns on the timers (daily 10 AM + Refresh button), does the first sync. */
 function setup() {
   var ctx;
   try { ctx = context_(); } catch (e) {
@@ -68,7 +68,7 @@ function setup() {
   if (!ctx.listed) log_('Note: add ' + ctx.mailbox + ' in Team Performance → Settings → Sales mailboxes so the dashboard shows it.');
   log_('Database: connected ✓');
   installTriggers_();
-  log_('Timers: every day at ' + CFG.dailyHour + ' AM Toronto time, plus the dashboard\'s Refresh button (checked every minute) ✓');
+  log_('Timers: every day at ' + CFG.dailyHour + ' AM Toronto time, plus the dashboard\'s Refresh button (checked every 5 minutes) ✓');
   if (!ctx.ghlKey || !ctx.ghlLocation) log_('GoHighLevel: not set up on this mailbox (that is fine; add GHL_KEY and GHL_LOCATION_ID on one mailbox only).');
   log_('AI summaries: ' + (ctx.aiKey ? 'on ✓' : 'off (add ANTHROPIC_KEY to turn on; a simple summary is shown instead)'));
   var r = syncNow();
@@ -168,6 +168,11 @@ function syncNow(why) {
     if (cleaned.msg) saved.msg += ' · ' + cleaned.msg;
     var ai = ctx.aiKey ? safe_(function () { return staleSummaries_(ctx); }) : null;
     if (ai && ai.msg) saved.msg += ' · ' + ai.msg;
+    var rec = safe_(function () { return recomputeLeads_(ctx); });
+    if (rec.msg) saved.msg += ' · ' + rec.msg;
+    // the dashboard's lead list: on the daily update and on Refresh; while catching up at most every 3 hours
+    var idxAge = Date.now() - (+(ctx.props.getProperty ? ctx.props.getProperty('lastIndexAt') : ctx.p.lastIndexAt) || 0);
+    if (reason !== 'catch-up' || idxAge > 3 * 36e5) { var ix = safe_(function () { return buildIndex_(ctx); }); if (ix.msg) saved.msg += ' · ' + ix.msg; }
     // cursors move only after everything is saved
     if (saved.ok) Object.keys(ctx.next).forEach(function (k) { ctx.props.setProperty(k, String(ctx.next[k])); });
     status.gmail = res.gmail; status.ghl = res.ghl; status.saved = saved;
@@ -179,7 +184,7 @@ function syncNow(why) {
     try { fsCommit_([{ update: { name: docName_('settings/performance'), fields: { syncs: toFs_(obj_(ctx.syncKey, status)) } }, updateMask: { fieldPaths: ['syncs.' + ctx.syncKey] } }]); } catch (e) { log_('Could not save status: ' + e.message); }
     // still catching up (history, older mail, per-lead look-backs)? checkRefresh keeps running it every 15 minutes until done
     var pendLeft = []; try { pendLeft = JSON.parse(ctx.props.getProperty ? (ctx.props.getProperty('pendingBackfill') || '[]') : '[]'); } catch (e) { pendLeft = []; }
-    var more = /catching up|more next run|so far/.test(res.gmail.msg + ' ' + res.ghl.msg) || !!rebuilt || pendLeft.length > 0 ||
+    var more = /catching up|more next run|so far/.test(res.gmail.msg + ' ' + res.ghl.msg + ' ' + saved.msg) || !!rebuilt || pendLeft.length > 0 ||
       (ctx.props.getProperty ? ctx.props.getProperty('backfillScan') : ctx.p.backfillScan) !== ctx.btag;
     ctx.props.setProperty('needsMore', more ? '1' : '0');
     ctx.props.setProperty('lastSyncAt', String(ctx.started));
@@ -724,7 +729,7 @@ function save_(ctx, batch) {
     var r = rollup_(ctx, base, info, old, mineEv);
     summarize_(ctx, r.lead, old.concat(mineEv));
     delete r.lead.backfillDone; // only ever appended to (markBackfilled_), so two mailboxes can't overwrite each other
-    ['status', 'statusAt', 'statusBy', 'statusNote', 'statusUntil'].forEach(function (f) { delete r.lead[f]; }); // set by the rep in the dashboard
+    ['status', 'statusAt', 'statusBy', 'statusNote', 'statusUntil', 'statusDay'].forEach(function (f) { delete r.lead[f]; }); // set by the rep in the dashboard
     // a possible lead (not from a lead email) waits in "To check" until a rep confirms it; a later lead email confirms it
     var realLead = mineEv.some(function (e) { return e.creates && !e.candidate; }) || old.some(function (e) { return e.kind === 'form' && !e.candidate; });
     if (!lead && !realLead) { r.lead.status = 'review'; r.lead.statusAt = r.lead.updatedAt; r.lead.statusBy = 'sales-sync'; }
@@ -806,6 +811,32 @@ function rollup_(ctx, base, info, oldEvents, newEvents) {
   lead.messageCount = all.length;
   // the last real activity (registration or any message), used by the dashboard to load recent leads only
   lead.lastActivityAt = [start, lastIn, lastOut, lastAuto].filter(Boolean).sort().pop() || '';
+  // conversation summary for the dashboard's lead list: channels, latest message, response times, messages sent
+  var chOf = function (e) { return e.channel === 'ghl' ? (e.kind === 'sms' ? 'GHL SMS' : 'GHL email') : e.channel === 'gmail' ? 'Gmail' : ''; };
+  var chans = {}, latest = null, lastInCh = '', lastOutCh = '', resp = [], pend = null, sent = [], sawIn = false;
+  all.forEach(function (x) {
+    var e = x.e, c = chOf(e);
+    if (e.kind === 'form') { if (e === form && !pend) pend = ['first', e.at, '', '', '']; return; }
+    if (c) chans[c] = (chans[c] || 0) + 1;
+    if (!e.auto) latest = { at: e.at, dir: e.dir, ch: c, by: e.dir === 'out' ? (e.owner || lead.owner || '') : '', text: String(e.snippet || e.subject || '').slice(0, 140) };
+    if (regAt && e.at < regAt) return;
+    if (e.dir === 'in') { lastInCh = c; if (!pend) pend = [!form && !sawIn ? 'first' : 'reply', e.at, '', c, '']; sawIn = true; }
+    else if (e.dir === 'out') {
+      sent.push(e.at + '|' + c + '|' + (e.auto ? 'a' : 'm'));
+      if (e.auto) return;
+      lastOutCh = c;
+      if (pend) { pend[2] = e.at; pend[4] = c; resp.push(pend); pend = null; }
+    }
+  });
+  if (pend) resp.push(pend);
+  if (!form && start && !resp.some(function (r) { return r[0] === 'first'; })) resp.unshift(['first', start, firstOut || '', '', '']);
+  lead.channels = chans;
+  lead.latest = latest || {};
+  lead.lastInCh = lastInCh;
+  lead.lastOutCh = lastOutCh;
+  lead.responses = resp.slice(-12).map(function (r) { return r.join('|'); });
+  lead.sent = sent.slice(-40);
+  lead.sumV = 1;
   lead.phoneKey = phoneKey_(lead.phone);
   // the client wrote last (or registered and hasn't been answered yet)
   lead.needsReply = !!(lastIn && (!lastOut || lastIn > lastOut));
@@ -867,6 +898,65 @@ function staleSummaries_(ctx) {
     }
   });
   return { ok: true, msg: n ? n + ' summaries caught up' : '' };
+}
+
+// ======================= the lead list for the dashboard (one document per ~600 leads) =======================
+// The dashboard reads these few documents instead of every lead and message: about 1-3 reads per page open.
+var INDEX_FIELDS = ['name', 'email', 'phone', 'phoneKey', 'company', 'source', 'campaign', 'owner', 'manual', 'registeredAt', 'firstInAt', 'firstOutAt',
+  'firstResponseAt', 'lastOutAt', 'lastOutVia', 'lastInAt', 'lastInVia', 'lastReplyAt', 'replies', 'followups', 'outAt', 'autoCount', 'needsReply',
+  'knownBefore', 'status', 'statusAt', 'statusBy', 'statusNote', 'statusUntil', 'messageCount', 'lastActivityAt', 'channels', 'latest', 'lastInCh',
+  'lastOutCh', 'responses', 'sent', 'sumV', 'details'];
+
+/** Rebuilds salesIndex/*: every lead (compact), grouped by who handles it. Leads without a conversation summary yet
+ *  are queued for recomputeLeads_. */
+function buildIndex_(ctx) {
+  var docs = fsRun_({ from: [{ collectionId: 'salesLeads' }], select: { fields: INDEX_FIELDS.map(function (f) { return { fieldPath: f }; }) } }, 'salesLeads');
+  var byOwner = {}, missing = [];
+  docs.forEach(function (d) {
+    var l = d.data; if (!l.sumV) missing.push(d.id);
+    if (l.details) l.details = String(l.details).slice(0, 300);
+    if (Array.isArray(l.outAt)) l.outAt = l.outAt.slice(-15);
+    (byOwner[l.owner || ''] = byOwner[l.owner || ''] || []).push([d.id, l]);
+  });
+  var now = new Date().toISOString(), writes = [], keep = {};
+  Object.keys(byOwner).forEach(function (owner) {
+    var chunk = {}, size = 0, n = 0;
+    var flush = function () {
+      var id = 'o_' + hash_(owner) + '_' + n++; keep[id] = 1;
+      writes.push({ update: { name: docName_('salesIndex/' + id), fields: toFs_({ owner: owner, builtAt: now, leads: chunk }).mapValue.fields } });
+      chunk = {}; size = 0;
+    };
+    byOwner[owner].forEach(function (p) {
+      var len = JSON.stringify(p[1]).length + p[0].length;
+      if (size + len > 700000 && size) flush();
+      chunk[p[0]] = p[1]; size += len;
+    });
+    flush();
+  });
+  fsRun_({ from: [{ collectionId: 'salesIndex' }], select: { fields: [{ fieldPath: 'owner' }] } }, 'salesIndex').forEach(function (d) {
+    if (!keep[d.id]) writes.push({ delete: docName_('salesIndex/' + d.id) });
+  });
+  fsCommit_(writes);
+  if (missing.length) ctx.props.setProperty('recomputeQueue', JSON.stringify(missing.slice(0, 5000)));
+  ctx.props.setProperty('lastIndexAt', String(Date.now()));
+  return { ok: true, msg: 'lead list: ' + docs.length + ' leads' + (missing.length ? ' (' + missing.length + ' summaries to bring up to date)' : '') };
+}
+
+/** Brings older leads' conversation summary up to date (40 a run) from their saved messages. */
+function recomputeLeads_(ctx) {
+  var q = []; try { q = JSON.parse(ctx.props.getProperty ? (ctx.props.getProperty('recomputeQueue') || '[]') : (ctx.p.recomputeQueue || '[]')); } catch (e) { q = []; }
+  if (!q.length) return { ok: true, msg: '' };
+  var batch = q.slice(0, 40), got = fsGetMany_(batch.map(function (k) { return 'salesLeads/' + k; })), writes = [];
+  batch.forEach(function (k) {
+    if (ranFor_(ctx, 240e3)) return;
+    var lead = got['salesLeads/' + k]; if (!lead) return;
+    var r = rollup_(ctx, lead, {}, fsQueryEvents_(k), []);
+    ['status', 'statusAt', 'statusBy', 'statusNote', 'statusUntil', 'statusDay', 'backfillDone'].forEach(function (f) { delete r.lead[f]; });
+    writes.push({ update: { name: docName_('salesLeads/' + k), fields: toFs_(r.lead).mapValue.fields }, updateMask: { fieldPaths: Object.keys(r.lead) } });
+  });
+  fsCommit_(writes);
+  ctx.props.setProperty('recomputeQueue', JSON.stringify(q.slice(writes.length)));
+  return { ok: true, msg: writes.length ? 'summaries updated for ' + writes.length + ' leads' + (q.length > writes.length ? ', more next run' : '') : '' };
 }
 
 // ======================= Firestore (REST, as this Google account) =======================

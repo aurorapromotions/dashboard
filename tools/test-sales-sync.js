@@ -186,8 +186,18 @@ const ev = w.get('salesEvents/gm_m1'); assert.strictEqual(ev.mailbox, J); assert
 const sync = w.get('settings/performance').syncs.jessica_aurorapromotions_ca;
 assert(sync && sync.ok, JSON.stringify(sync));
 assert.strictEqual(w.triggers.length, 2, 'two timers');
-assert(w.triggers.some(t => t.fn === 'syncNow' && t.hour === 9 && t.tz === 'America/Toronto'), 'daily at 9 AM Toronto');
-assert(w.triggers.some(t => t.fn === 'checkRefresh' && t.every === 1), 'refresh check every minute');
+assert(w.triggers.some(t => t.fn === 'syncNow' && t.hour === 10 && t.tz === 'America/Toronto'), 'daily at 10 AM Toronto');
+assert(w.triggers.some(t => t.fn === 'checkRefresh' && t.every === 5), 'refresh check every 5 minutes');
+// the dashboard's lead list: a few documents with every lead and its conversation summary
+{ const idx = Object.keys(w.db).filter(k => k.startsWith('salesIndex/')).map(k => w.get(k));
+  assert(idx.length >= 1 && idx.every(d => d.owner && d.builtAt), 'index documents');
+  const all = Object.assign({}, ...idx.map(d => d.leads));
+  assert.strictEqual(Object.keys(all).length, w.count('salesLeads/'), 'every lead is in the list');
+  const a = all['ann@acme.com'];
+  assert(a && a.latest && a.latest.dir === 'in' && a.latest.ch === 'Gmail' && /blue please/.test(a.latest.text), 'latest message ' + JSON.stringify(a && a.latest));
+  assert.strictEqual(JSON.stringify(a.channels), JSON.stringify({ Gmail: 3 }));
+  assert(a.responses.length === 2 && a.responses[0].startsWith('first|') && a.responses[1].startsWith('reply|') && a.responses[1].split('|')[2] === '', JSON.stringify(a.responses));
+  assert(a.sent.length === 2 && a.sent.every(x => /\|Gmail\|m$/.test(x)), JSON.stringify(a.sent)); }
 // Claude API request: model, effort, fallbacks, no sampling parameters, key header
 const call = w.aiCalls[0];
 assert.strictEqual(call.body.model, 'claude-opus-5-5'); assert.strictEqual(call.body.fallbacks, 'default');
@@ -294,4 +304,14 @@ assert.deepStrictEqual([p.name, p.email, p.phone], ['Zed Q', 'zed@q.com', '+1 (4
   assert(r.summary && r.summary !== 'nothing to do', 'refresh request runs the sync');
   assert.strictEqual(w.get('settings/performance').syncs.jessica_aurorapromotions_ca.reason, 'refresh');
   delete w.db['settings/performance'].refreshRequestedAt; assert.strictEqual(w.get('salesLeads/gina@green.io').followups, 1, 'the history look-back does not count an email twice'); }
+// an older lead without a summary is queued and brought up to date on the next run
+{ w.db['salesLeads/legacy@x.com'] = { owner: { stringValue: J }, name: { stringValue: 'Legacy' }, email: { stringValue: 'legacy@x.com' } };
+  w.db['salesEvents/L1'] = { owner: { stringValue: J }, leadKey: { stringValue: 'legacy@x.com' }, at: { stringValue: iso(NOW - 50 * D) }, channel: { stringValue: 'gmail' }, dir: { stringValue: 'in' }, kind: { stringValue: 'form' }, via: { stringValue: 'Meta' } };
+  w.db['salesEvents/L2'] = { owner: { stringValue: J }, leadKey: { stringValue: 'legacy@x.com' }, at: { stringValue: iso(NOW - 49 * D) }, channel: { stringValue: 'ghl' }, dir: { stringValue: 'out' }, kind: { stringValue: 'sms' }, auto: { booleanValue: false }, snippet: { stringValue: 'Hi there' } };
+  w.props.lastSyncAt = String(NOW); w.props.gmailSince = String(NOW); w.sandbox.syncNow('refresh');
+  assert(JSON.parse(w.props.recomputeQueue).includes('legacy@x.com'), 'queued');
+  w.sandbox.syncNow('refresh');
+  const lg = w.get('salesLeads/legacy@x.com');
+  assert(lg.sumV === 1 && lg.latest.ch === 'GHL SMS' && lg.followups === 1 && lg.source === 'Meta', 'legacy lead summarised ' + JSON.stringify(lg));
+  delete w.db['salesLeads/legacy@x.com']; delete w.db['salesEvents/L1']; delete w.db['salesEvents/L2']; }
 console.log('sales-sync: all checks passed (' + nEv + ' messages, ' + nLead + ' leads, ' + w.aiCalls.length + ' AI summaries)');

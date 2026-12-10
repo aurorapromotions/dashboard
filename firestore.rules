@@ -163,11 +163,17 @@ service cloud.firestore {
       // the lead's sales rep (or a manager) sets its status: won, lost, no follow-ups needed, client asked to stop,
       // follow-ups paused (until statusUntil, YYYY-MM-DD or ''), not a lead, or open
       allow update: if (perf() == 'full' || salesManager() || (perf() == 'limited' && resource.data.owner == email()))
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'statusAt', 'statusBy', 'statusNote', 'statusUntil'])
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'statusAt', 'statusBy', 'statusNote', 'statusUntil', 'statusDay'])
         && request.resource.data.status in ['active', 'won', 'lost', 'stopped', 'optout', 'paused', 'notlead']
         && request.resource.data.statusBy == email()
         && request.resource.data.get('statusNote', '') is string && request.resource.data.get('statusNote', '').size() <= 200
-        && request.resource.data.get('statusUntil', '') is string && request.resource.data.get('statusUntil', '').size() <= 10;
+        && request.resource.data.get('statusUntil', '') is string && request.resource.data.get('statusUntil', '').size() <= 10
+        && request.resource.data.get('statusDay', '') is string && request.resource.data.get('statusDay', '').size() <= 10;
+    }
+    // the lead list the helper builds once a day (and on Refresh): one document per person (or per ~600 of their leads)
+    match /salesIndex/{id} {
+      allow read: if perf() == 'full' || salesManager() || (perf() == 'limited' && resource.data.owner == email());
+      allow write: if false;
     }
     match /salesEvents/{id} {
       allow read: if perf() == 'full' || salesManager() || (perf() == 'limited' && resource.data.owner == email());

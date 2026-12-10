@@ -35,16 +35,16 @@ a{color:var(--accent)}
 <div class="hd"><img src="../assets/logo.png" alt="Aurora Promotions"><h1>Sales Sync setup</h1></div>
 <p class="lead">Connects a sales mailbox (Gmail) and, optionally, <b>GoHighLevel</b> to <b>Team Performance → Sales</b>. Do this once for <b>each</b> sales mailbox, signed in as that mailbox (Google only lets a script read its own mailbox). About 5 minutes. It only <b>reads</b>: it never sends, changes or deletes any email, message or contact.</p>
 
-<div class="step latest"><h2><i>★</i>Latest update (11 Dec, far fewer database reads): helper (+ rules if not yet published)</h2>
-<p style="margin:0 0 8px;color:var(--ink-2)"><b>B is needed.</b> A only if you haven't published the rules since the Refresh button update.</p>
-<details open><summary style="cursor:pointer;color:var(--ink-2)">A. Database rules</summary><p style="margin:8px 0 8px;color:var(--ink-2)"><b>A. Database rules</b> (the dashboard owner, on a computer, about 1 minute). Needed for the <b>↻ Refresh</b> button on Sales leads (and the Team manager role).</p><ol>
+<div class="step latest"><h2><i>★</i>Latest update (11 Dec, daily lead list at 10 AM): database rules + helper</h2>
+<p style="margin:0 0 8px;color:var(--ink-2)"><b>A and B are both needed</b>, then run <b>setup</b>. The Sales leads page now opens a short daily list of all leads (a few database reads instead of thousands), so the free plan's daily limit is no longer an issue.</p>
+<details open><summary style="cursor:pointer;color:var(--ink-2)">A. Database rules</summary><p style="margin:8px 0 8px;color:var(--ink-2)"><b>A. Database rules</b> (the dashboard owner, on a computer, about 1 minute). Lets the dashboard read the new daily lead list and show status changes straight away.</p><ol>
 <li>Click <b>Copy database rules</b> below.</li>
 <li>Open <a href="https://console.firebase.google.com/project/sales-navigator-1b716/firestore/rules" target="_blank" rel="noopener">Firebase → Firestore Database → Rules</a> (signed in as the owner).</li>
 <li>Click inside the rules, press <b>Ctrl+A</b> (Mac: ⌘+A) to select everything, then <b>Ctrl+V</b> (⌘+V) to paste over it.</li>
 <li>Click <b>Publish</b>.</li>
 </ol><div class="copy"><button class="btn" data-copy="firestore.rules">Copy database rules</button><button class="btn sec" data-show="firestore.rules">Show</button><span class="ok" id="ok-firestore.rules"></span></div>
 </details>
-<p style="margin:14px 0 8px;color:var(--ink-2)"><b>B. Helper code</b> (signed in as jessica@aurorapromotions.ca). Reads far less of the database (the free plan allows 50,000 reads a day): it goes through the leads 25 at a time instead of re-reading all of them, and saves each lead's last activity so the dashboard can load recent leads only. Updates daily at 9 AM Toronto time and on <b>↻ Refresh</b>. You can paste it even while the daily limit is used up; then run <b>setup</b>:</p><ol>
+<p style="margin:14px 0 8px;color:var(--ink-2)"><b>B. Helper code</b> (signed in as jessica@aurorapromotions.ca). Builds the daily lead list the dashboard reads (each lead with its channels, latest message and response times). Updates every day at <b>10 AM Toronto time</b> and when someone clicks <b>↻ Refresh</b> (checked every 5 minutes). The first run after pasting also prepares the older leads, a few batches every 15 minutes. You can paste it even while the daily limit is used up; then run <b>setup</b>:</p><ol>
 <li>Click <b>Copy helper code</b> below.</li>
 <li>Open <a href="https://script.google.com" target="_blank" rel="noopener">script.google.com</a> → <b>Aurora Sales Sync</b> → click <b>Code.gs</b> on the left.</li>
 <li>Click inside the code, <b>Ctrl+A</b>, <b>Ctrl+V</b>, then <b>Ctrl+S</b> to save.</li>
