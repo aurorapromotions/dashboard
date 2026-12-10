@@ -508,7 +508,7 @@ function nextStep(l){
   // full history: open leads with no activity for 45+ days are listed as inactive, not as to-dos
   if(st==="active"){const la=[leadDate(l),l.lastInAt,l.lastOutAt].filter(Boolean).sort().pop();if(la&&Date.now()-new Date(la)>45*864e5)return {kind:"inactive",since:la}}
   // a client who writes in must be answered, even when follow-up reminders are paused or not needed
-  if(l.needsReply)return {kind:"reply",first:!l.firstOutAt,since:l.lastInAt,late:Math.max(0,daysBetween(l.lastInAt,new Date())),sort:new Date(l.lastInAt)-0};
+  if(l.needsReply)return {kind:"reply",first:!(l.firstOutAt||(l.outAt||[]).length||+l.followups),since:l.lastInAt,late:Math.max(0,daysBetween(l.lastInAt,new Date())),sort:new Date(l.lastInAt)-0};
   if(st==="stopped")return {kind:"closed",label:STATE_LABEL.stopped};
   if(st==="paused"){
     if(!ls.until||ls.until>TODAY)return {kind:"paused",until:ls.until,note:ls.note};
@@ -640,6 +640,16 @@ function statusCell(l){
   if(x.kind==="closed")return `<span class="pill ${x.label==="Won"?"good":""}">${esc(x.label)}</span>`;
   return '<span class="pill info">Waiting for client</span>';
 }
+// the newest message in the conversation: who, where, when and how it starts
+function latestMsg(l){
+  const evs=(channelsOf(l).evs||[]).filter(e=>e.kind!=="form");
+  const e=evs[evs.length-1];
+  if(!e){const t=[l.lastInAt&&l.lastInAt!==leadDate(l)?{at:l.lastInAt,who:"Client"}:null,l.lastOutAt?{at:l.lastOutAt,who:first(l.owner)||"Rep"}:null].filter(Boolean).sort((a,b)=>String(b.at).localeCompare(String(a.at)))[0];
+    return t?`<b>${esc(t.who)}</b> ${when2(t.at)}`:'<span class="hint">No messages yet</span>'}
+  const who=e.dir==="in"?"⬅ Client":isAutoMsg(e,leadDate(l))?"⚙ Automatic":"➡ "+(first(e.owner)||"Rep");
+  const text=e.snippet||e.subject||"";
+  return `<b>${esc(who)}</b> <span class="ch">${esc(chShort(chOf(e)))}</span>${when2(e.at)}${text?`<small style="color:var(--ink-2)">“${esc(text.slice(0,90))}${text.length>90?"…":""}”</small>`:""}`;
+}
 function checkList(){
   const list=TO_CHECK.slice().sort((a,b)=>String(leadDate(b)).localeCompare(String(leadDate(a))));
   return `<p class="hint" style="margin:0 0 10px">The helper found these in the sales mailbox: a first email from someone new asking about products or prices, or a website form. Lead emails ("New lead from…") don't need checking.</p>
@@ -654,8 +664,8 @@ function renderSales(){
   const view=["check","need","open","closed"].includes(ui.leads)&&!(ui.leads==="check"&&!TO_CHECK.length)?ui.leads:"open";
   const rows=LEADS.map(l=>({l,x:nextStep(l)}));
   const need=rows.filter(o=>o.x.kind==="reply"||isReminder(o.x)),open=rows.filter(o=>isOpen(o.l)),closed=[...rows.filter(o=>!isOpen(o.l)),...NOT_LEADS.map(l=>({l,x:{kind:"closed",label:"Not a lead"}}))];
-  const rank=o=>o.x.kind==="reply"?0:isReminder(o.x)?1:2;
-  const list=(view==="need"?need:view==="closed"?closed:open).slice().sort((a,b)=>rank(a)-rank(b)||(rank(a)<2?a.x.sort-b.x.sort:String(leadDate(b.l)).localeCompare(String(leadDate(a.l)))));
+  // newest registered at the top, in every view
+  const list=(view==="need"?need:view==="closed"?closed:open).slice().sort((a,b)=>String(leadDate(b.l)||"").localeCompare(String(leadDate(a.l)||"")));
   el.innerHTML=salesBlock()+`
     <section class="card"><div class="card-h"><h2>Leads</h2>
       <span class="seg" role="group" aria-label="Which leads" style="margin-left:auto">
@@ -664,7 +674,7 @@ function renderSales(){
         <button data-leads="open" aria-pressed="${view==="open"}">All open (${open.length})</button>
         <button data-leads="closed" aria-pressed="${view==="closed"}">Closed (${closed.length})</button></span></div>
       <div class="card-b">${TO_CHECK.length&&view!=="check"?`<div class="notice info" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:0 0 12px"><span style="flex:1;min-width:220px"><b>${plural(TO_CHECK.length,"possible lead")} to check:</b> emails that look like new enquiries but didn't come as a lead email.</span><button class="ap-btn ap-small" data-leads="check">Check them</button></div>`:""}
-      ${view==="check"?checkList():list.length?`<div class="tw"><table class="leads"><thead><tr><th>Lead</th><th>Registered</th><th>Rep's first reply</th><th>Last follow-up sent</th><th>Client replied</th><th>Status</th></tr></thead><tbody>
+      ${view==="check"?checkList():list.length?`<div class="tw"><table class="leads"><thead><tr><th>Lead</th><th>Registered</th><th>Rep's first reply</th><th>Last follow-up sent</th><th>Client replied</th><th>Latest message</th><th>Status</th></tr></thead><tbody>
         ${list.map(({l})=>{const c=channelsOf(l),fr=responsesOf(l).find(r=>r.kind==="first");
           const lastOutAt=c.lastOutAt||l.lastOutAt,lastOutCh=c.lastOut||(l.lastOutVia==="SMS"?"SMS":"");
           return `<tr class="click" data-lead="${esc(l._id)}">
@@ -673,6 +683,7 @@ function renderSales(){
           <td>${fr&&fr.out?`${when2(fr.out)}<small>${esc(chShort(fr.outCh)||"")}${fr.outCh?" · ":""}${fr.onTime?'<span class="good">on time</span>':'<span class="late">late</span>'} (${hours(fr.ms)})</small>`:fr?`<span class="${fr.onTime===false?"late":"hint"}">Not yet</span>`:'<span class="hint">—</span>'}</td>
           <td>${lastOutAt?`${when2(lastOutAt)}<small>${esc(chShort(lastOutCh))}${lastOutCh?" · ":""}${plural(+l.followups||0,"message")} sent</small>`:'<span class="hint">None</span>'}</td>
           <td>${l.replies?`<b class="good">Yes</b> ${when2(l.lastReplyAt)}<small>${esc(chShort(c.lastIn)||"")}</small>`:'<span class="hint">No</span>'}</td>
+          <td style="max-width:260px">${latestMsg(l)}</td>
           <td>${statusCell(l)}${canSetStatus(l)&&l.status!=="notlead"?`<button class="ap-link nl-btn" data-notlead="${esc(l._id)}" title="Spam, supplier, test, wrong number…">Not a lead</button>`:""}</td></tr>`}).join("")}</tbody></table></div>`
         :`<div class="empty" style="padding:18px 0">${view==="need"?"Nothing needs action. 🎉":view==="closed"?"No closed leads yet.":"No open leads."}</div>`}
         <p class="hint" style="margin:10px 0 0">Leads come from lead emails in Gmail ("New lead from Meta / Google / …") and <b>+ Add lead</b>; other emails that look like new enquiries wait in <b>To check</b>. GoHighLevel adds its SMS and emails to those leads. Irrelevant? Click <b>Not a lead</b> (undo it under Closed). Times are Toronto time (EST). Click a lead for the full conversation and to mark it won, lost or paused. "Follow-up due" is an optional reminder; the rep's reply time is what's measured (on time = within ${RESP_TARGET()/36e5} h). GoHighLevel's automatic messages don't count as the rep's.</p></div></section>`;
