@@ -219,5 +219,36 @@ service cloud.firestore {
           && request.resource.data.acceptedUserAgent is string && request.resource.data.acceptedUserAgent.size() <= 300);
       allow delete: if full('acceptance') && !(resource.data.status in ['accepted', 'paid']);
     }
+    // quotes/{token}: a quotation for the client page quote/?id=<token> (same idea as acceptances: open "get" by
+    // the long random link, no listing). Staff: full = all, limited = their own (salesRep == their name).
+    // The client can do exactly one thing: accept a sent quote with their name and the server time.
+    // Once accepted, staff can only turn it into an invoice (status/invoice fields/history).
+    match /quotes/{id} {
+      allow get: if true;
+      allow list: if full('acceptance') || (limited('acceptance') && resource.data.salesRep == myName());
+      allow create: if (full('acceptance') || (limited('acceptance') && request.resource.data.salesRep == myName()))
+        && request.resource.data.status == 'draft' && id.size() >= 20;
+      allow update: if (staffAcc()
+          && (!(resource.data.status in ['accepted', 'invoiced'])
+              || (request.resource.data.status in ['accepted', 'invoiced']
+                  && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'invoiceId', 'invoiceNumber', 'history', 'updatedAt', 'updatedBy'])))
+          && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['acceptedName', 'acceptedAt', 'acceptedUserAgent'])
+          && (request.resource.data.status != 'accepted' || resource.data.status == 'accepted')
+          && (request.resource.data.status != 'invoiced' || resource.data.status in ['accepted', 'invoiced']))
+        || (resource.data.status == 'sent' && request.resource.data.status == 'accepted'
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'acceptedName', 'acceptedAt', 'acceptedUserAgent'])
+          && request.resource.data.acceptedName is string
+          && request.resource.data.acceptedName.size() >= 2 && request.resource.data.acceptedName.size() <= 100
+          && request.resource.data.acceptedAt == request.time
+          && request.resource.data.acceptedUserAgent is string && request.resource.data.acceptedUserAgent.size() <= 300);
+      allow delete: if full('acceptance') && !(resource.data.status in ['accepted', 'invoiced']);
+    }
+    // quoteInternal/{token}: what stays inside the company (supplier numbers per product line). Staff only.
+    match /quoteInternal/{id} {
+      allow read: if full('acceptance') || (limited('acceptance') && resource.data.salesRep == myName());
+      allow create: if full('acceptance') || (limited('acceptance') && request.resource.data.salesRep == myName());
+      allow update: if full('acceptance') || (limited('acceptance') && resource.data.salesRep == myName() && request.resource.data.salesRep == myName());
+      allow delete: if full('acceptance');
+    }
   }
 }

@@ -8,6 +8,7 @@
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
 <script src="../firebase-config.js"></script>
+<script src="../assets/quote-doc.js"></script>
 <style>
 /* The page a CLIENT opens from the email (no sign-in). Layout: brand header; order summary card; terms (scrollable); accept card; pay card. */
 .wrap{max-width:860px;margin:0 auto;padding:28px 20px 60px}
@@ -65,11 +66,16 @@ let A=null;
 function render(){
   const a=A,co=(a.terms&&a.terms.company)||{name:"Aurora Promotions"};
   if(a.status==="cancelled"){fail("This order acceptance was withdrawn.");return}
-  const accepted=a.status==="accepted"||a.status==="paid";
+  const noTerms=a.includeTerms===false;
+  const accepted=a.status==="accepted"||a.status==="paid"||noTerms;
   const pay=a.payment&&a.payment.url?a.payment:null,prov=pay?(pay.provider==="square"?"Square":pay.provider==="stripe"?"Stripe":""):"";
-  app.innerHTML=`<div class="brand">${esc(co.name)} <span>·</span> Order acceptance</div>
+  const fromQuote=Array.isArray(a.quoteLines);
+  if(fromQuote&&!document.getElementById("qd-css")){const st=document.createElement("style");st.id="qd-css";st.textContent=QuoteDoc.CSS;document.head.appendChild(st)}
+  const qDoc=fromQuote?QuoteDoc.html({quoteNumber:a.quoteNumber,salesRep:a.salesRep,shipTo:a.shipTo,billTo:a.billTo,paymentTerms:a.paymentTerms,inHandsDate:a.inHandsDate,deliveryDate:a.deliveryDate,shipVia:a.shipVia,
+    lines:a.quoteLines,shipping:a.shippingAmt,taxPct:a.taxPct,notes:a.notes},co,{kind:"invoice",invoiceNumber:a.invoiceNumber,invoiceDate:a.orderDate}):"";
+  app.innerHTML=`<div class="brand">${esc(co.name)} <span>·</span> ${noTerms?"Invoice":"Order acceptance"}</div>
     <div class="meta">${[co.address,co.email,co.phone,co.website].filter(Boolean).map(esc).join(" · ")}</div>
-    <div class="card">
+    ${fromQuote?`<div class="card" style="padding:0;overflow:hidden">${qDoc}</div>${a.message?`<div class="card"><div class="note" style="margin:0">${esc(a.message)}</div></div>`:""}`:`<div class="card">
       <h1>Invoice ${esc(a.invoiceNumber)}</h1>
       <div class="meta">Prepared for ${esc(a.clientName||"")}${a.clientCompany?`, ${esc(a.clientCompany)}`:""} by ${esc(a.salesRep||co.name)}</div>
       <div class="kv">
@@ -83,11 +89,11 @@ function render(){
       ${(a.lines||[]).map(l=>`<tr><td><b>${esc(l.product)}</b>${l.details?`<div class="muted">${esc(l.details)}</div>`:""}</td><td class="n">${esc(l.qty)}</td><td class="n">${money(l.unitPrice)}</td><td class="n">${money(l.amount)}</td></tr>`).join("")}</tbody>
       <tfoot><tr><td colspan="3" class="n">Subtotal</td><td class="n">${money(a.subtotal)}</td></tr><tr><td colspan="3" class="n">Tax</td><td class="n">${money(a.tax)}</td></tr>
       <tr class="total"><td colspan="3" class="n">Total (CAD)</td><td class="n">${money(a.total)}</td></tr></tfoot></table></div>
-      <p class="muted" style="margin:8px 0 0">Shipping, if not shown above, is invoiced at cost. Quantities may vary within the over/under-run allowance in the terms below.</p></div>
-    <div class="card"><h2>Terms &amp; Conditions <span class="muted" style="font-weight:400">· version ${esc(a.terms&&a.terms.version)} · effective ${esc(fmtD(a.terms&&a.terms.effectiveDate))}</span></h2>
+      <p class="muted" style="margin:8px 0 0">Shipping, if not shown above, is invoiced at cost. Quantities may vary within the over/under-run allowance in the terms below.</p></div>`}
+    ${noTerms?`<p class="noprint" style="margin:12px 0 0"><button class="ap-btn ap-small" id="print">Print / save a copy</button></p>`:`<div class="card"><h2>Terms &amp; Conditions <span class="muted" style="font-weight:400">· version ${esc(a.terms&&a.terms.version)} · effective ${esc(fmtD(a.terms&&a.terms.effectiveDate))}</span></h2>
       <div class="terms">${((a.terms&&a.terms.sections)||[]).map((s,i)=>`<h3>${i+1}. ${esc(s.title)}</h3>${fill(s.body,co).split(/\n+/).map(p=>`<p>${esc(p)}</p>`).join("")}`).join("")}</div>
-      <p class="noprint" style="margin:10px 0 0"><button class="ap-btn ap-small" id="print">Print / save a copy</button></p></div>
-    ${accepted?`<div class="card done"><h2>✓ Order accepted</h2><p class="meta" style="margin:0">Accepted by <b>${esc(a.acceptedName)}</b> on ${esc(fmtT(a.acceptedAt))}, under Terms &amp; Conditions version ${esc(a.terms&&a.terms.version)}. Thank you!</p></div>`
+      <p class="noprint" style="margin:10px 0 0"><button class="ap-btn ap-small" id="print">Print / save a copy</button></p></div>`}
+    ${noTerms?"":accepted?`<div class="card done"><h2>✓ Order accepted</h2><p class="meta" style="margin:0">Accepted by <b>${esc(a.acceptedName)}</b> on ${esc(fmtT(a.acceptedAt))}, under Terms &amp; Conditions version ${esc(a.terms&&a.terms.version)}. Thank you!</p></div>`
       :`<div class="card accept"><h2>Accept this order</h2>
         <label class="chk"><input type="checkbox" id="agree"><span>I have reviewed the order summary above, and I accept the order and the Terms &amp; Conditions (version ${esc(a.terms&&a.terms.version)}) on behalf of ${esc(a.clientCompany||"my organization")}.</span></label>
         <label for="nm" style="display:block;font-weight:600;margin-bottom:6px">Your full name</label>

@@ -9,7 +9,7 @@ const OWNER="ihsan@aurorapromotions.ca";
 const TOOLS=[
   {k:"sales",l:"Sales Navigator",href:"sales/",desc:"Orders, sales and profit by month, rep and customer.",ready:true},
   {k:"clients",l:"Clients & Seasons",href:"clients/",desc:"Your clients, seasonal outreach (golf, holidays…) with catalog links, and follow-up reminders.",ready:true},
-  {k:"acceptance",l:"Order Acceptance",href:"acceptance/",desc:"Terms & Conditions (versioned, printable). Next: clients accept orders online with the invoice.",ready:true},
+  {k:"acceptance",l:"Order Acceptance",href:"acceptance/",desc:"Quotes and invoices: send a quote, the client accepts online, then invoice with a payment link and your Terms & Conditions.",ready:true},
   {k:"projects",l:"Projects",href:"projects/",desc:"Internal team projects and tasks: assign work, due dates and progress.",ready:true},
   // defaultLevel = the level members get when nobody set one on Team & Access ("limited" = their own records)
   {k:"performance",l:"Team Performance",href:"performance/",desc:"Log your daily work and see your results; managers see every department, plus sales from Gmail and GoHighLevel.",ready:true,defaultLevel:"limited"},

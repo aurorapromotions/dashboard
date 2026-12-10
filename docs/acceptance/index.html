@@ -12,6 +12,7 @@
 <script src="../assets/core.js"></script>
 <script src="../assets/gmail.js"></script>
 <script src="terms-default.js"></script>
+<script src="../assets/quote-doc.js"></script>
 <style>
 /* Layout: tabs (Terms & Conditions / Edit / Versions / Client acceptance); the terms read like a document; editing is a list of section cards. */
 .head{display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap;margin-bottom:14px}
@@ -61,6 +62,12 @@ legend{font-weight:700;font-size:13px;padding:0 6px}
 .st.accepted{background:var(--accent-soft);color:var(--ink)}.st.paid{background:var(--good-soft);color:var(--good-ink)}.st.cancelled{background:var(--crit-soft);color:var(--crit)}
 .n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .sendrow{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.qline{border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:var(--bg)}
+.qline-h{display:flex;gap:8px;align-items:center;margin-bottom:8px;flex-wrap:wrap}
+.qwide{grid-column:1/-1}
+.ap-field small{font-weight:400;color:var(--muted)}
+.ap-field select,.drawer .ap-field input{background:var(--surface);border:1px solid var(--line-strong);border-radius:8px;padding:7px 10px;font:inherit;width:100%}
+.ap-field textarea[rows]{min-height:60px}
 .hist{display:flex;flex-direction:column;gap:5px;font-size:13px;color:var(--ink-2)}
 @media print{
   .ap-bar,.head,.tabs,.bar,.banner,.noprint{display:none!important}
@@ -69,14 +76,16 @@ legend{font-weight:700;font-size:13px;padding:0 6px}
 </style>
 </head><body>
 <main class="ap-wrap" id="page" hidden>
-  <div class="head"><div><h1 class="ap-h1">Order Acceptance</h1><p class="ap-muted" style="margin:0">Terms &amp; Conditions that clients accept with each order and invoice.</p></div></div>
+  <div class="head"><div><h1 class="ap-h1">Order Acceptance</h1><p class="ap-muted" style="margin:0">Quotations, invoices and the Terms &amp; Conditions that clients accept online.</p></div></div>
   <nav class="tabs" role="tablist" id="tabs">
+    <button role="tab" data-v="quotes">Quotes &amp; invoices</button>
     <button role="tab" data-v="terms">Terms &amp; Conditions</button>
     <button role="tab" data-v="edit" id="tab-edit" hidden>Edit</button>
     <button role="tab" data-v="versions">Versions</button>
     <button role="tab" data-v="send">Client acceptance</button>
   </nav>
-  <section id="v-terms"></section>
+  <section id="v-quotes"></section>
+  <section id="v-terms" hidden></section>
   <section id="v-edit" hidden></section>
   <section id="v-versions" hidden></section>
   <section id="v-send" hidden></section>
@@ -88,7 +97,7 @@ APP.ready.then(()=>{
 const db=APP.fs,esc=APP.esc,FULL=APP.level("acceptance")==="full",me=APP.member;
 const $=s=>document.querySelector(s);
 let VERS=[],loaded=false,viewing=null,draft=null;
-const ui={view:"terms"};
+const ui={view:"quotes"};
 const latest=()=>VERS[0]||null;
 const fmtD=d=>d?new Date(d+"T12:00").toLocaleDateString("en-CA",{year:"numeric",month:"long",day:"numeric"}):"";
 function fillVars(t,co){return String(t||"").replace(/\{company\}/g,co.name||"Aurora Promotions").replace(/\{province\}/g,co.province||"Ontario")}
@@ -102,10 +111,10 @@ function docHtml(v,label){
 }
 function render(){
   document.querySelectorAll("#tabs button").forEach(b=>b.setAttribute("aria-selected",b.dataset.v===ui.view));
-  ["terms","edit","versions","send"].forEach(v=>$("#v-"+v).hidden=v!==ui.view);
+  ["quotes","terms","edit","versions","send"].forEach(v=>$("#v-"+v).hidden=v!==ui.view);
   $("#tab-edit").hidden=!FULL;
   if(!loaded){$("#v-"+ui.view).innerHTML='<div class="card" style="padding:30px">Loading…</div>';return}
-  if(ui.view==="terms")renderTerms();else if(ui.view==="edit")renderEdit();else if(ui.view==="versions")renderVersions();else renderSend();
+  if(ui.view==="quotes")renderQuotes();else if(ui.view==="terms")renderTerms();else if(ui.view==="edit")renderEdit();else if(ui.view==="versions")renderVersions();else renderSend();
 }
 function renderTerms(){
   const v=viewing||latest();
@@ -249,6 +258,10 @@ function openNew(inv){
 }
 function emailFor(a){
   const first=String(a.clientName||"").trim().split(/\s+/)[0]||"there",prov=PROV[a.payment&&a.payment.provider]||"";
+  if(a.includeTerms===false)return {subject:`Invoice ${a.invoiceNumber} from Aurora Promotions`,
+    body:`Hi ${first},\n\nThank you for your order. Your invoice ${a.invoiceNumber} is here:\n${acceptUrl(a._id)}\n\n${a.payment&&a.payment.url?`You can pay it securely online${prov?` with ${prov}`:""} from that page.\n\n`:""}If you have any questions, just reply to this email.\n\nBest regards,\n${a.salesRep||MYNAME}\nAurora Promotions`};
+  if(a.quoteId)return {subject:`Invoice ${a.invoiceNumber} from Aurora Promotions: please review and accept`,
+    body:`Hi ${first},\n\nThank you for accepting quote ${a.quoteNumber}. Your invoice ${a.invoiceNumber} is ready. Please review it with our Terms & Conditions and accept here:\n${acceptUrl(a._id)}\n\n${a.payment&&a.payment.url?`Once accepted, you can pay the invoice securely online${prov?` with ${prov}`:""} from the same page.\n\n`:""}If anything needs changing, just reply to this email.\n\nBest regards,\n${a.salesRep||MYNAME}\nAurora Promotions`};
   return {subject:`Order ${a.invoiceNumber} from Aurora Promotions: please review and accept`,
     body:`Hi ${first},\n\nThank you for your order. Please review the order summary and our Terms & Conditions, and accept the order here:\n${acceptUrl(a._id)}\n\n${a.payment&&a.payment.url?`Once accepted, you can pay the invoice securely online${prov?` with ${prov}`:""} from the same page.\n\n`:""}If anything needs changing, just reply to this email.\n\nBest regards,\n${a.salesRep||MYNAME}\nAurora Promotions`};
 }
@@ -263,34 +276,40 @@ function openAcc(id,justMade){
     ${a.status==="accepted"||a.status==="paid"?`<fieldset style="border-color:var(--good-ink)"><legend>Accepted</legend><p style="margin:0">By <b>${esc(a.acceptedName)}</b> on ${esc(fmtT(a.acceptedAt))} · Terms &amp; Conditions version ${esc(a.terms.version)}</p>
       <p class="hint" style="margin:4px 0 0">Recorded with Google's server time. This record can't be changed.</p></fieldset>`:""}
     ${!rep&&["draft","sent"].includes(a.status)?`<div class="banner"><p><b>Only ${esc(a.salesRep||"the invoice's rep")} can send this to the client.</b> It's prepared and waiting for them.</p></div>`:""}
+    ${a.quoteId?`<p class="hint" style="margin:0">Made from quote ${esc(a.quoteNumber)} · ${a.includeTerms===false?"invoice and payment link only (no terms to accept)":`with Terms &amp; Conditions version ${esc(a.terms&&a.terms.version)} to accept`}</p>`:""}
     <fieldset><legend>Order summary</legend><div style="overflow-x:auto">${sumTable(a)}</div></fieldset>
+    <fieldset><legend>PDF</legend><div class="sendrow"><label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="pdf-terms" ${a.includeTerms===false?"":"checked"}${a.terms&&a.terms.sections&&a.terms.sections.length?"":" disabled"}> Include Terms &amp; Conditions</label><button class="ap-btn ap-small" id="pdf-dl">Download invoice PDF</button></div>
+      <p class="hint" style="margin:6px 0 0">Opens the invoice ready to print: choose <b>Save as PDF</b> to download it.</p></fieldset>
     ${canEdit&&!locked&&a.status!=="cancelled"?payFields(a.payment)+`<label class="ap-field"><span>Message to the client</span><textarea id="a-msg">${esc(a.message||"")}</textarea></label><div><button class="ap-btn ap-small" id="a-upd">Save changes</button></div>`
       :a.payment&&a.payment.url?`<p style="margin:0">Payment: ${esc(PROV[a.payment.provider]||"")} · <a href="${esc(a.payment.url)}" target="_blank" rel="noopener">payment link</a></p>`:""}
     ${rep&&["draft","sent"].includes(a.status)?`<fieldset><legend>${a.status==="draft"?"Send to the client":"Send again"}</legend>
-      <div class="ap-field"><span>Subject</span><input id="e-sub" value="${esc(em.subject)}" style="background:var(--surface);border:1px solid var(--line-strong);border-radius:8px;padding:7px 10px"></div>
+      ${toPicker([a.clientEmail,a.billTo&&a.billTo.email,a.shipTo&&a.shipTo.email],a.clientEmail)}
+      <div class="ap-field" style="margin-top:8px"><span>Subject</span><input id="e-sub" value="${esc(em.subject)}" style="background:var(--surface);border:1px solid var(--line-strong);border-radius:8px;padding:7px 10px"></div>
       <label class="ap-field" style="margin-top:8px"><span>Message</span><textarea id="e-body" style="min-height:200px">${esc(em.body)}</textarea></label>
-      <div class="sendrow" style="margin-top:10px">${viaGmail?`<button class="ap-btn ap-primary" id="e-approve">Approve &amp; send to ${esc(a.clientEmail)}</button><span class="hint">from ${esc(GMAIL.address())}</span>`:""}
+      <div class="sendrow" style="margin-top:10px">${viaGmail?`<button class="ap-btn ap-primary" id="e-approve">Approve &amp; send</button><span class="hint">from ${esc(GMAIL.address())}</span>`:""}
         <button class="ap-btn${viaGmail?" ap-small":""}" id="e-open">Open in Gmail</button><button class="ap-btn${viaGmail?" ap-small":""}" id="e-sent">I sent it</button><button class="ap-btn ap-small" id="e-copy">Copy client link</button></div>
       <p class="hint" style="margin:6px 0 0">${viaGmail?"Two clicks: the second confirms the recipient. ":""}The client's page: <a href="${esc(acceptUrl(a._id))}" target="_blank" rel="noopener">preview</a></p></fieldset>`:""}
-    ${a.status==="accepted"&&canEdit?`<fieldset><legend>Payment received</legend><div class="sendrow"><label class="ap-field"><span>Date paid</span><input type="date" id="p-date" value="${new Date().toLocaleDateString("en-CA")}"></label><button class="ap-btn ap-primary" id="p-paid" style="align-self:flex-end">Mark as paid</button></div>
+    ${(a.status==="accepted"||(a.status==="sent"&&a.includeTerms===false))&&canEdit?`<fieldset><legend>Payment received</legend><div class="sendrow"><label class="ap-field"><span>Date paid</span><input type="date" id="p-date" value="${new Date().toLocaleDateString("en-CA")}"></label><button class="ap-btn ap-primary" id="p-paid" style="align-self:flex-end">Mark as paid</button></div>
       <p class="hint" style="margin:6px 0 0">Also fills in "Date invoice paid by client" on the invoice in Sales Navigator.</p></fieldset>`:""}
     <fieldset><legend>History</legend><div class="hist">${hist.map(h=>`<div><b>${esc(fmtT(h.at))}</b> · ${esc(h.what)} <span class="hint">(${esc(h.by)})</span></div>`).join("")}</div></fieldset>`,
     '<button class="ap-btn" id="a-close">Close</button><span style="flex:1"></span>'+(canEdit&&["draft","sent"].includes(a.status)?'<button class="ap-btn ap-danger" id="a-wd">Withdraw</button>':""));
-  $("#a-close").onclick=close;
+  $("#a-close").onclick=close;bindTo();
+  $("#pdf-dl").onclick=()=>{QuoteDoc.print(invoiceDoc(a,$("#pdf-terms").checked),`Invoice ${a.invoiceNumber}`)||derr("Allow pop-ups to download the PDF.")};
   const push=(what,extra)=>{const now=new Date().toISOString();return db.collection("acceptances").doc(a._id).update(Object.assign({updatedAt:now,updatedBy:me.email,history:[...(a.history||[]),{at:now,by:MYNAME,what}]},extra||{}))};
   const fail=e=>derr(e&&e.code==="permission-denied"?"You don't have permission to do that.":(e&&e.message)||"Couldn't save. Try again.");
   if($("#a-upd"))$("#a-upd").onclick=async()=>{const p=readPay();if(!p.ok){derr(p.msg);return}try{await push("Details updated",{payment:p.payment,message:$("#a-msg").value.trim()});APP.toast("Saved");close();openAcc(a._id)}catch(e){fail(e)}};
   if($("#a-wd")){let armed=false;$("#a-wd").onclick=async()=>{if(!armed){armed=true;$("#a-wd").textContent="Click again to withdraw (the client's link stops working)";return}try{await push("Withdrawn",{status:"cancelled"});APP.toast("Withdrawn");close()}catch(e){fail(e)}}}
   const markSent=how=>push(how,{status:"sent",sentAt:new Date().toISOString(),sentBy:me.email});
   if($("#e-copy"))$("#e-copy").onclick=async()=>{try{await navigator.clipboard.writeText(acceptUrl(a._id));APP.toast("Link copied")}catch(e){derr("Couldn't copy: "+acceptUrl(a._id))}};
-  if($("#e-open"))$("#e-open").onclick=()=>{const e=encodeURIComponent;window.open(`https://mail.google.com/mail/?view=cm&fs=1&authuser=${e(me.email)}&to=${e(a.clientEmail)}&su=${e($("#e-sub").value)}&body=${e($("#e-body").value)}`,"_blank","noopener")};
+  if($("#e-open"))$("#e-open").onclick=()=>{const e=encodeURIComponent;window.open(`https://mail.google.com/mail/?view=cm&fs=1&authuser=${e(me.email)}&to=${e(toValue())}&su=${e($("#e-sub").value)}&body=${e($("#e-body").value)}`,"_blank","noopener")};
   if($("#e-sent"))$("#e-sent").onclick=async()=>{try{await markSent(a.status==="sent"?"Sent again (by hand)":"Sent to the client (by hand)");APP.toast("Marked as sent");close()}catch(e){fail(e)}};
   if($("#e-approve")){let armed=false;$("#e-approve").onclick=async()=>{
-    if(!armed){armed=true;$("#e-approve").textContent=`Click again to send to ${a.clientEmail}`;return}
+    const to=toValue();if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)){derr("Pick or type the client's email.");return}
+    if(!armed){armed=true;$("#e-approve").textContent=`Click again to send to ${to}`;return}
     const b=$("#e-approve");b.disabled=true;b.textContent="Sending…";derr("");
-    try{await GMAIL.send({to:a.clientEmail,subject:$("#e-sub").value,body:$("#e-body").value});
-      await markSent(`${a.status==="sent"?"Sent again":"Sent"} from ${GMAIL.address()} (approved by ${MYNAME})`);APP.toast(`Sent to ${a.clientEmail}`);close()}
-    catch(e){armed=false;b.disabled=false;b.textContent=`Approve & send to ${a.clientEmail}`;fail(e)}}}
+    try{await GMAIL.send({to,subject:$("#e-sub").value,body:$("#e-body").value});
+      await markSent(`${a.status==="sent"?"Sent again":"Sent"} to ${to} from ${GMAIL.address()} (approved by ${MYNAME})`);APP.toast(`Sent to ${to}`);close()}
+    catch(e){armed=false;b.disabled=false;b.textContent="Approve & send";fail(e)}}}
   if($("#p-paid"))$("#p-paid").onclick=async()=>{
     const d=$("#p-date").value;if(!d){derr("Pick the date paid.");return}
     try{await push(`Marked as paid (${d})`,{status:"paid",paidAt:d,paidBy:me.email});
@@ -299,6 +318,231 @@ function openAcc(id,justMade){
         catch(e){note=" (couldn't update the invoice in Sales Navigator: ask the rep or a sales lead)"}}
       APP.toast("Marked as paid"+note);close()}catch(e){fail(e)}};
 }
+// ---------- quotes & invoices ----------
+// quotes/{random token}: the quotation the client sees at quote/?id=<token> (view, save as PDF, accept).
+// Supplier numbers are kept apart in quoteInternal/{token} (staff only), so they never reach the client.
+// An accepted quote becomes an invoice: an acceptances/{token} record (the same client page as "Client acceptance":
+// invoice, optional Terms & Conditions to accept, and the payment link).
+let QUOTES=[],qLoaded=false;
+const Q_ST={draft:"Prepared",sent:"Sent · waiting",accepted:"Accepted",invoiced:"Invoiced",cancelled:"Withdrawn"};
+const TERMS_OPT=["Prepay","Net 10","Net 30"],SHIPVIA_OPT=["Ground","Air","Sea"];
+const IMPRINT_TYPES=["Screen print","Pad print","Embroidery","Laser engraving","Deboss","Emboss","Digital print","Full colour print","Heat transfer","DTF transfer","Sublimation","UV print"];
+const quoteUrl=id=>new URL("../quote/?id="+id,location.href).href;
+const company=()=>((latest()||DEFAULT_TERMS).company)||{name:"Aurora Promotions"};
+const TODAY_S=()=>new Date().toLocaleDateString("en-CA");
+const addDays=(d,n)=>{const x=new Date(d+"T12:00");x.setDate(x.getDate()+n);return x.toLocaleDateString("en-CA")};
+const lineId=()=>Math.random().toString(36).slice(2,10);
+const blankParty=()=>({company:"",name:"",address:"",phone:"",email:""});
+const blankLine=()=>({id:lineId(),name:"",productId:"",supplierNo:"",color:"",size:"",imprintType:"",imprintColors:"",imprintLocation:"",qty:"",unitPrice:"",setup:""});
+function nextQuoteNo(){const y=new Date().getFullYear(),re=new RegExp("^Q-"+y+"-(\\d+)$");
+  const n=Math.max(0,...QUOTES.map(q=>{const m=re.exec(q.quoteNumber||"");return m?+m[1]:0}));return `Q-${y}-${String(n+1).padStart(3,"0")}`}
+const isQRep=q=>q.salesRep===MYNAME;
+const canEditQ=q=>ACC_FULL||isQRep(q);
+const clientOf=q=>{const b=q.billTo||{},s=q.shipTo||{};return {name:b.name||s.name||"",company:b.company||s.company||"",email:b.email||s.email||""}};
+function renderQuotes(){
+  const el=$("#v-quotes");
+  if(!qLoaded){el.innerHTML='<div class="card" style="padding:30px">Loading…</div>';return}
+  const list=[...QUOTES].sort((a,b)=>String(b.updatedAt||b.createdAt).localeCompare(String(a.updatedAt||a.createdAt)));
+  const invSt=q=>{const a=q.invoiceId&&ACC.find(x=>x._id===q.invoiceId);return a?` <span class="st ${a.status}">Invoice ${ST_L[a.status]||a.status}</span>`:""};
+  el.innerHTML=`<div class="bar"><button class="ap-btn ap-primary" id="q-new">+ New quote</button><span class="hint">Make a quotation, send it to the client to accept online, then turn it into an invoice with a payment link and your Terms &amp; Conditions.</span></div>
+    <div class="card"><div style="overflow-x:auto"><table><thead><tr><th>Quote #</th><th>Client</th><th>Rep</th><th class="n">Total</th><th>Status</th><th>Updated</th></tr></thead><tbody>
+    ${list.map(q=>{const c=clientOf(q);return `<tr class="click" data-q="${q._id}"><td><b>${esc(q.quoteNumber)}</b>${q.invoiceNumber?`<div class="hint">Invoice ${esc(q.invoiceNumber)}</div>`:""}</td><td>${esc(c.company||c.name||"—")}<div class="hint">${esc(c.company?c.name:"")}</div></td>
+      <td>${esc(q.salesRep||"—")}</td><td class="n">${money(QuoteDoc.totals(q).total)}</td><td><span class="st ${q.status==="invoiced"?"paid":q.status}">${Q_ST[q.status]||q.status}</span>${invSt(q)}</td><td class="hint">${esc(fmtT(q.updatedAt||q.createdAt))}</td></tr>`}).join("")
+      ||'<tr><td colspan="6" class="hint" style="padding:24px">No quotes yet. Click <b>+ New quote</b>.</td></tr>'}</tbody></table></div></div>`;
+  $("#q-new").onclick=()=>openQuote(null);
+  el.querySelectorAll("[data-q]").forEach(r=>r.onclick=()=>openQuote(r.dataset.q));
+}
+const fld=(label,path,val,opt)=>{opt=opt||{};
+  const a=`data-f="${path}" ${opt.list?`list="${opt.list}"`:""} ${opt.type?`type="${opt.type}"`:""} ${opt.ph?`placeholder="${esc(opt.ph)}"`:""} ${opt.ro?"disabled":""} ${opt.step?`step="${opt.step}" min="0" inputmode="decimal"`:""}`;
+  return `<label class="ap-field${opt.wide?" qwide":""}"><span>${label}</span>${opt.area?`<textarea ${a} rows="2">${esc(val)}</textarea>`:`<input ${a} value="${esc(val)}">`}</label>`};
+const partyFields=(key,p,ro,extra)=>`<fieldset><legend>${key==="shipTo"?"Ship to":"Bill to"}</legend>${extra||""}<div class="fg">
+  ${fld("Company",key+".company",p.company,{ro})}${fld("Contact name",key+".name",p.name,{ro})}${fld("Phone",key+".phone",p.phone,{ro,type:"tel"})}${fld("Email",key+".email",p.email,{ro,type:"email"})}
+  ${fld("Address",key+".address",p.address,{ro,area:true,wide:true,ph:"Street, city, province, postal code"})}</div></fieldset>`;
+function lineCard(l,i,n,ro){
+  const L=(label,k,opt)=>fld(label,`lines.${i}.${k}`,l[k],Object.assign({ro},opt||{}));
+  const amt=QuoteDoc.totals({lines:[l]}).lines[0].amount;
+  return `<div class="qline"><div class="qline-h"><b>Product ${i+1}</b><span class="hint">${money(amt)}</span><span class="spacer"></span>
+    ${ro?"":`<button type="button" class="ap-btn ap-small" data-lup="${i}"${i?"":" disabled"} aria-label="Move up">↑</button><button type="button" class="ap-btn ap-small" data-ldup="${i}">Duplicate</button><button type="button" class="ap-btn ap-small ap-danger" data-ldel="${i}"${n>1?"":" disabled"}>Remove</button>`}</div>
+    <div class="fg">${L("Product name *","name",{wide:true})}${L("Product ID","productId")}${L("Supplier # <small>(internal, not on the quote)</small>","supplierNo")}
+      ${L("Colour","color")}${L("Size <small>(if applicable)</small>","size")}${L("Imprint type","imprintType",{list:"q-imp"})}
+      ${L("Imprint colours","imprintColors",{list:"q-ic",ph:"1, 2, 3…"})}${L("Imprint location","imprintLocation",{list:"q-il",ph:"1, 2, 3 or Sublimation"})}
+      ${L("Quantity *","qty",{type:"number",step:"1"})}${L("Unit price ($) *","unitPrice",{type:"number",step:"0.0001"})}${L("Setup charge ($)","setup",{type:"number",step:"0.01"})}</div></div>`;
+}
+async function openQuote(id,preset){
+  const q0=id?QUOTES.find(x=>x._id===id):null;if(id&&!q0)return;
+  let internal={};
+  if(q0){try{const s=await db.collection("quoteInternal").doc(id).get();if(s.exists)internal=s.data().supplierNos||{}}catch(e){}}
+  const F=q0?JSON.parse(JSON.stringify(q0)):preset?JSON.parse(JSON.stringify(preset)):{quoteNumber:nextQuoteNo(),quoteDate:TODAY_S(),validUntil:addDays(TODAY_S(),30),salesRep:MYNAME,shipTo:blankParty(),billTo:blankParty(),sameBill:true,
+    paymentTerms:"Prepay",inHandsDate:"",deliveryDate:"",shipVia:"Ground",lines:[blankLine()],shipping:"",taxPct:String(SCFG.customerTaxPct||13),notes:"",status:"draft"};
+  F.lines=(F.lines&&F.lines.length?F.lines:[blankLine()]).map(l=>Object.assign(blankLine(),l,{supplierNo:internal[l.id]||l.supplierNo||""}));
+  F.shipTo=Object.assign(blankParty(),F.shipTo);F.billTo=Object.assign(blankParty(),F.billTo);
+  const ro=!!q0&&(!canEditQ(q0)||!["draft","sent"].includes(q0.status));
+  let dirty=!q0;
+  const body=()=>{const termSel=TERMS_OPT.includes(F.paymentTerms)?F.paymentTerms:"__other",viaSel=SHIPVIA_OPT.includes(F.shipVia)?F.shipVia:"__other";return `${q0?`<div class="sendrow"><span class="st ${q0.status==="invoiced"?"paid":q0.status}">${Q_ST[q0.status]}</span>${q0.status==="accepted"||q0.status==="invoiced"?`<span>Accepted by <b>${esc(q0.acceptedName)}</b> on ${esc(fmtT(q0.acceptedAt))}</span>`:""}
+      ${q0.invoiceNumber?`<span class="hint">Invoice ${esc(q0.invoiceNumber)}</span>`:""}</div>`:""}
+    ${ro&&q0&&["draft","sent"].includes(q0.status)?`<div class="banner"><p>Only ${esc(q0.salesRep)} (the quote's rep) or a manager with full access can change this quote.</p></div>`:""}
+    ${ro&&q0&&["accepted","invoiced"].includes(q0.status)?`<div class="banner"><p>This quote was accepted, so it can't be changed. Make a new quote (Duplicate) if something changed.</p></div>`:""}
+    <fieldset><legend>Quote</legend><div class="fg">${fld("Quote #","quoteNumber",F.quoteNumber,{ro})}${fld("Quote date","quoteDate",F.quoteDate,{ro,type:"date"})}${fld("Valid until","validUntil",F.validUntil,{ro,type:"date"})}
+      ${fld("Sales rep","salesRep",F.salesRep,{ro:ro||!ACC_FULL})}</div></fieldset>
+    ${partyFields("shipTo",F.shipTo,ro)}
+    ${partyFields("billTo",F.sameBill?F.shipTo:F.billTo,ro||F.sameBill,`<label style="display:flex;gap:8px;align-items:center;margin:0 0 8px"><input type="checkbox" data-f="sameBill" ${F.sameBill?"checked":""} ${ro?"disabled":""}> Same as ship to</label>`)}
+    <fieldset><legend>Terms &amp; shipping</legend><div class="fg">
+      <label class="ap-field"><span>Payment terms</span><select data-f="_termSel" ${ro?"disabled":""}>${TERMS_OPT.map(t=>`<option${termSel===t?" selected":""}>${t}</option>`).join("")}<option value="__other"${termSel==="__other"?" selected":""}>Other (type it)</option></select></label>
+      ${termSel==="__other"?fld("Payment terms (type)","paymentTerms",F.paymentTerms,{ro,ph:"e.g. 50% deposit, balance on delivery"}):""}
+      <label class="ap-field"><span>Ship via</span><select data-f="_viaSel" ${ro?"disabled":""}>${SHIPVIA_OPT.map(t=>`<option${viaSel===t?" selected":""}>${t}</option>`).join("")}<option value="__other"${viaSel==="__other"?" selected":""}>Other (type it)</option></select></label>
+      ${viaSel==="__other"?fld("Ship via (type)","shipVia",F.shipVia,{ro,ph:"e.g. Client pickup, UPS Express"}):""}
+      ${fld("In-hands date needed <small>(optional)</small>","inHandsDate",F.inHandsDate,{ro,type:"date"})}${fld("Delivery date <small>(optional)</small>","deliveryDate",F.deliveryDate,{ro,type:"date"})}</div></fieldset>
+    <fieldset><legend>Products</legend><div id="q-lines" style="display:flex;flex-direction:column;gap:10px">${F.lines.map((l,i)=>lineCard(l,i,F.lines.length,ro)).join("")}</div>
+      ${ro?"":'<button type="button" class="ap-btn" id="q-addline" style="margin-top:10px">+ Add product</button>'}
+      <datalist id="q-imp">${IMPRINT_TYPES.map(x=>`<option value="${x}">`).join("")}</datalist><datalist id="q-ic"><option value="1"><option value="2"><option value="3"><option value="Full colour"></datalist><datalist id="q-il"><option value="1"><option value="2"><option value="3"><option value="Sublimation"></datalist></fieldset>
+    <fieldset><legend>Totals</legend><div class="fg">${fld("Shipping ($)","shipping",F.shipping,{ro,type:"number",step:"0.01"})}${fld("Tax (%)","taxPct",F.taxPct,{ro,type:"number",step:"0.01"})}</div>
+      <p id="q-tot" style="margin:10px 0 0"></p></fieldset>
+    ${fld("Notes for the client (optional, shown on the quote)","notes",F.notes,{ro,area:true,wide:true,ph:"e.g. Proof within 2 business days of approval. Prices valid for 30 days."})}
+    ${q0?`<fieldset><legend>History</legend><div class="hist">${[...(q0.history||[])].reverse().map(h=>`<div><b>${esc(fmtT(h.at))}</b> · ${esc(h.what)} <span class="hint">(${esc(h.by)})</span></div>`).join("")}</div></fieldset>`:""}`};
+  const st=q0?q0.status:"draft";
+  const foot=`${ro?"":'<button class="ap-btn ap-primary" id="q-save">Save</button>'}<button class="ap-btn" id="q-prev">Preview / PDF</button>
+    ${q0&&canEditQ(q0)&&["draft","sent"].includes(st)?`<button class="ap-btn" id="q-send">${st==="sent"?"Send again":"Send to client"}</button>`:""}
+    ${q0&&st==="accepted"&&canEditQ(q0)?'<button class="ap-btn ap-primary" id="q-conv">Convert to invoice</button>':""}
+    ${q0&&q0.invoiceId?'<button class="ap-btn ap-primary" id="q-inv">Open invoice</button>':""}
+    <span style="flex:1"></span>${q0?'<button class="ap-btn ap-small" id="q-dup">Duplicate</button>':""}
+    ${q0&&canEditQ(q0)&&["draft","sent"].includes(st)?'<button class="ap-btn ap-small ap-danger" id="q-wd">Withdraw</button>':""}`;
+  const close=drawer(q0?`Quote ${esc(q0.quoteNumber)}`:"New quote",`<div id="q-body" style="display:flex;flex-direction:column;gap:14px">${body()}</div>`,foot);
+  const B=$("#q-body");
+  const totLine=()=>{const t=QuoteDoc.totals(F);const el=$("#q-tot");if(el)el.innerHTML=`Subtotal ${money(t.subtotal)} · Tax ${money(t.tax)} · <b>Total ${money(t.total)}</b>`};
+  const redraw=()=>{const y=B.parentElement.scrollTop;B.innerHTML=body();bind();totLine();B.parentElement.scrollTop=y};
+  const set=(path,v)=>{const p=path.split(".");let o=F;for(let i=0;i<p.length-1;i++)o=o[p[i]];o[p[p.length-1]]=v};
+  function bind(){
+    if($("#q-addline"))$("#q-addline").onclick=()=>{F.lines.push(blankLine());dirty=true;redraw();const c=B.querySelectorAll(".qline");c[c.length-1].querySelector("input").focus()};
+    B.querySelectorAll("[data-ldel]").forEach(b=>b.onclick=()=>{F.lines.splice(+b.dataset.ldel,1);dirty=true;redraw()});
+    B.querySelectorAll("[data-ldup]").forEach(b=>b.onclick=()=>{const i=+b.dataset.ldup;F.lines.splice(i+1,0,Object.assign({},F.lines[i],{id:lineId()}));dirty=true;redraw()});
+    B.querySelectorAll("[data-lup]").forEach(b=>b.onclick=()=>{const i=+b.dataset.lup;[F.lines[i-1],F.lines[i]]=[F.lines[i],F.lines[i-1]];dirty=true;redraw()});
+  }
+  B.addEventListener("input",e=>{const f=e.target.dataset.f;if(!f||f[0]==="_"||f==="sameBill")return;set(f,e.target.value);dirty=true;
+    if(F.sameBill&&f.startsWith("shipTo.")){const k=f.split(".")[1],o=B.querySelector(`[data-f="billTo.${k}"]`);if(o)o.value=e.target.value}
+    if(f.startsWith("lines.")){const i=+f.split(".")[1],h=B.querySelectorAll(".qline-h .hint")[i];if(h)h.textContent=money(QuoteDoc.totals({lines:[F.lines[i]]}).lines[0].amount)}
+    totLine()});
+  B.addEventListener("change",e=>{const f=e.target.dataset.f;if(!f)return;dirty=true;
+    if(f==="sameBill"){F.sameBill=e.target.checked;if(!F.sameBill)F.billTo=Object.assign({},F.shipTo);redraw()}
+    else if(f==="_termSel"){F.paymentTerms=e.target.value==="__other"?"":e.target.value;redraw()}
+    else if(f==="_viaSel"){F.shipVia=e.target.value==="__other"?"":e.target.value;redraw()}});
+  bind();totLine();
+  // what's saved for the client (no supplier numbers) and what stays internal
+  const pack=()=>{const lines=F.lines.map(l=>{const c=Object.assign({},l);delete c.supplierNo;["name","productId","color","size","imprintType","imprintColors","imprintLocation"].forEach(k=>c[k]=String(c[k]||"").trim().slice(0,200));return c});
+    const sup={};F.lines.forEach(l=>{if(String(l.supplierNo||"").trim())sup[l.id]=String(l.supplierNo).trim().slice(0,100)});
+    const t=QuoteDoc.totals(F);
+    return {data:{quoteNumber:F.quoteNumber.trim(),quoteDate:F.quoteDate,validUntil:F.validUntil,salesRep:(F.salesRep||MYNAME).trim(),shipTo:F.shipTo,billTo:F.sameBill?Object.assign({},F.shipTo):F.billTo,sameBill:!!F.sameBill,
+      paymentTerms:String(F.paymentTerms||"").trim(),inHandsDate:F.inHandsDate||"",deliveryDate:F.deliveryDate||"",shipVia:String(F.shipVia||"").trim(),lines,shipping:F.shipping,taxPct:F.taxPct,notes:String(F.notes||"").trim(),total:t.total,company:company()},sup}};
+  const check=()=>{const d=pack().data;
+    if(!d.quoteNumber)return "Add a quote #.";
+    if(QUOTES.some(x=>x._id!==id&&x.status!=="cancelled"&&String(x.quoteNumber).toUpperCase()===d.quoteNumber.toUpperCase()))return `Quote # ${d.quoteNumber} is already used.`;
+    if(!d.lines.length||d.lines.some(l=>!l.name))return "Every product needs a name.";
+    if(d.lines.some(l=>!(+l.qty>0)))return "Every product needs a quantity.";
+    for(const p of [d.shipTo,d.billTo])if(p.email&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(p.email.trim()))return `The email "${p.email}" doesn't look right.`;
+    if(!d.shipTo.company&&!d.shipTo.name&&!d.billTo.company&&!d.billTo.name)return "Add the client's company or name (ship to or bill to).";
+    return ""};
+  let qid=id;
+  const save=async quiet=>{const e=check();if(e){derr(e);return false}
+    const {data,sup}=pack(),now=new Date().toISOString();
+    try{if(!qid){qid=newToken();await db.collection("quotes").doc(qid).set(Object.assign(data,{status:"draft",createdAt:now,createdBy:me.email,createdByName:MYNAME,updatedAt:now,history:[{at:now,by:MYNAME,what:"Quote prepared"}]}))}
+      else await db.collection("quotes").doc(qid).update(Object.assign(data,{updatedAt:now,updatedBy:me.email,history:[...((q0||{}).history||[]),{at:now,by:MYNAME,what:q0&&q0.status==="sent"?"Edited after sending (the client sees the new version)":"Edited"}]}));
+      await db.collection("quoteInternal").doc(qid).set({salesRep:data.salesRep,supplierNos:sup,updatedAt:now});
+      dirty=false;if(!quiet)APP.toast("Quote saved");return true}
+    catch(x){derr(x&&x.code==="permission-denied"?"You don't have permission to save this quote (limited access: only your own quotes, with your name as the rep).":"Couldn't save. Try again.");return false}};
+  if($("#q-save"))$("#q-save").onclick=async()=>{if(await save()){close();openQuote(qid)}};
+  $("#q-prev").onclick=()=>{const d=pack().data;QuoteDoc.print(QuoteDoc.html(d,company(),{kind:"quote"}),`Quote ${d.quoteNumber}`)||derr("Allow pop-ups to preview and save the PDF.")};
+  if($("#q-dup"))$("#q-dup").onclick=()=>{close();openQuoteCopy(F)};
+  if($("#q-wd")){let armed=false;$("#q-wd").onclick=async()=>{if(!armed){armed=true;$("#q-wd").textContent="Click again to withdraw (the client's link stops working)";return}
+    const now=new Date().toISOString();try{await db.collection("quotes").doc(qid).update({status:"cancelled",updatedAt:now,updatedBy:me.email,history:[...(q0.history||[]),{at:now,by:MYNAME,what:"Withdrawn"}]});APP.toast("Quote withdrawn");close()}catch(x){derr("Couldn't withdraw. Try again.")}}}
+  if($("#q-send"))$("#q-send").onclick=async()=>{if(dirty&&!(await save(true)))return;close();sendQuote(qid)};
+  if($("#q-conv"))$("#q-conv").onclick=()=>{close();convertQuote(qid)};
+  if($("#q-inv"))$("#q-inv").onclick=()=>{close();ui.view="send";render();openAcc(q0.invoiceId)};
+}
+function openQuoteCopy(F){
+  const c=JSON.parse(JSON.stringify(F));delete c._id;
+  Object.assign(c,{quoteNumber:nextQuoteNo(),quoteDate:TODAY_S(),validUntil:addDays(TODAY_S(),30),status:"draft",history:[],acceptedName:"",acceptedAt:null,invoiceId:"",invoiceNumber:""});
+  c.lines=c.lines.map(l=>Object.assign({},l,{id:lineId()}));
+  openQuote(null,c);
+}
+// choose who gets it: the ship-to or bill-to email, or one typed in
+const toPicker=(emails,cur)=>{const opts=[...new Set(emails.filter(Boolean).map(e=>e.trim().toLowerCase()))];
+  return `<label class="ap-field"><span>Send to</span><select id="e-to-sel">${opts.map(e=>`<option${e===cur?" selected":""}>${esc(e)}</option>`).join("")}<option value="__other"${opts.length&&!opts.includes(cur)&&cur?" selected":""}>Another email…</option></select></label>
+    <label class="ap-field" id="e-to-wrap" style="margin-top:8px${opts.length&&(opts.includes(cur)||!cur)?";display:none":""}"><span>Email</span><input id="e-to" type="email" value="${esc(cur||"")}" placeholder="client@company.com"></label>`};
+const bindTo=()=>{const s=$("#e-to-sel"),w=$("#e-to-wrap"),i=$("#e-to");if(!s)return;if(!s.options.length||s.value==="__other")w.style.display="";
+  s.onchange=()=>{if(s.value==="__other"){w.style.display="";i.value="";i.focus()}else{w.style.display="none";i.value=s.value}};if(s.value!=="__other")i.value=s.value};
+const toValue=()=>{const s=$("#e-to-sel");return (s&&s.value!=="__other"?s.value:($("#e-to")||{}).value||"").trim().toLowerCase()};
+function sendQuote(id){
+  const q=QUOTES.find(x=>x._id===id);if(!q){setTimeout(()=>sendQuote(id),300);return}
+  const c=clientOf(q),first=String(c.name||"").trim().split(/\s+/)[0]||"there",viaGmail=isQRep(q)&&GMAIL.available();
+  const subject=`Quotation ${q.quoteNumber} from ${company().name||"Aurora Promotions"}`;
+  const text=`Hi ${first},\n\nThank you for your interest. Please find your quotation ${q.quoteNumber} here:\n${quoteUrl(id)}\n\nYou can review it, save it as a PDF and accept it online from that page.${q.validUntil?` The quote is valid until ${QuoteDoc.fmtD(q.validUntil)}.`:""}\n\nIf anything needs changing, just reply to this email.\n\nBest regards,\n${q.salesRep||MYNAME}\n${company().name||"Aurora Promotions"}`;
+  const close=drawer(`Send quote ${esc(q.quoteNumber)}`,`
+    ${!isQRep(q)?`<div class="banner"><p><b>Only ${esc(q.salesRep)} can send this from their Gmail.</b> You can still open it in Gmail or copy the link.</p></div>`:""}
+    <fieldset><legend>Email</legend>${toPicker([q.shipTo&&q.shipTo.email,q.billTo&&q.billTo.email],c.email)}
+      <label class="ap-field" style="margin-top:8px"><span>Subject</span><input id="e-sub" value="${esc(subject)}"></label>
+      <label class="ap-field" style="margin-top:8px"><span>Message</span><textarea id="e-body" style="min-height:220px">${esc(text)}</textarea></label>
+      <div class="sendrow" style="margin-top:10px">${viaGmail?'<button class="ap-btn ap-primary" id="e-approve">Approve &amp; send</button>':""}
+        <button class="ap-btn" id="e-open">Open in Gmail</button><button class="ap-btn" id="e-sent">I sent it</button><button class="ap-btn ap-small" id="e-copy">Copy client link</button></div>
+      <p class="hint" style="margin:6px 0 0">The client's page: <a href="${esc(quoteUrl(id))}" target="_blank" rel="noopener">preview</a>. There they can view the quote, save it as a PDF and accept it. ${viaGmail?`Sent from ${esc(GMAIL.address())}; the second click confirms the recipient.`:""}</p></fieldset>`,
+    '<button class="ap-btn" id="s-close">Close</button>');
+  bindTo();$("#s-close").onclick=close;
+  const now=()=>new Date().toISOString();
+  const markSent=(how,to)=>{const t=now();return db.collection("quotes").doc(id).update({status:"sent",sentAt:t,sentTo:to,updatedAt:t,updatedBy:me.email,history:[...(q.history||[]),{at:t,by:MYNAME,what:how}]})};
+  const ok=to=>/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to);
+  $("#e-copy").onclick=async()=>{try{await navigator.clipboard.writeText(quoteUrl(id));APP.toast("Link copied")}catch(e){derr("Couldn't copy: "+quoteUrl(id))}};
+  $("#e-open").onclick=()=>{const to=toValue(),e=encodeURIComponent;window.open(`https://mail.google.com/mail/?view=cm&fs=1&authuser=${e(me.email)}&to=${e(to)}&su=${e($("#e-sub").value)}&body=${e($("#e-body").value)}`,"_blank","noopener")};
+  $("#e-sent").onclick=async()=>{const to=toValue();try{await markSent(`${q.status==="sent"?"Sent again":"Sent"} to ${to||"the client"} (by hand)`,to);APP.toast("Marked as sent");close()}catch(e){derr("Couldn't save. Try again.")}};
+  if($("#e-approve")){let armed=false;$("#e-approve").onclick=async()=>{const to=toValue();if(!ok(to)){derr("Pick or type the client's email.");return}
+    if(!armed){armed=true;$("#e-approve").textContent=`Click again to send to ${to}`;return}
+    const b=$("#e-approve");b.disabled=true;b.textContent="Sending…";derr("");
+    try{await GMAIL.send({to,subject:$("#e-sub").value,body:$("#e-body").value});await markSent(`${q.status==="sent"?"Sent again":"Sent"} to ${to} from ${GMAIL.address()}`,to);APP.toast(`Quote sent to ${to}`);close()}
+    catch(e){armed=false;b.disabled=false;b.textContent="Approve & send";derr((e&&e.message)||"Couldn't send.")}}}
+}
+// accepted quote -> invoice (acceptances record): payment link, and the Terms & Conditions to accept if wanted
+function convertQuote(id){
+  const q=QUOTES.find(x=>x._id===id);if(!q)return;
+  const terms=latest();
+  const close=drawer(`Convert quote ${esc(q.quoteNumber)} to an invoice`,`
+    <fieldset><legend>Invoice</legend><div class="fg"><label class="ap-field"><span>Invoice #</span><input id="c-inv" value="${esc(String(q.quoteNumber||"").replace(/^Q-?/i,"INV-"))}"></label>
+      <label class="ap-field"><span>Invoice date</span><input id="c-date" type="date" value="${TODAY_S()}"></label></div>
+      <p class="hint" style="margin:8px 0 0">Total ${money(QuoteDoc.totals(q).total)} · same products, prices, ship to and bill to as the accepted quote.</p></fieldset>
+    ${payFields(null)}
+    <fieldset><legend>Terms &amp; Conditions</legend><label style="display:flex;gap:8px;align-items:flex-start"><input type="checkbox" id="c-terms" ${terms?"checked":"disabled"} style="margin-top:3px">
+      <span>Send the invoice with our Terms &amp; Conditions${terms?` (version ${terms.version})`:""} for the client to accept online${terms?"":" (publish your terms first on the Edit tab)"}</span></label>
+      <p class="hint" style="margin:6px 0 0">Untick to send only the invoice with the payment link.</p></fieldset>
+    <label class="ap-field"><span>Message to the client (optional, shown on their page)</span><textarea id="c-msg"></textarea></label>`,
+    '<button class="ap-btn ap-primary" id="c-make">Create invoice</button><button class="ap-btn" id="c-cancel">Cancel</button>');
+  $("#c-cancel").onclick=close;
+  $("#c-make").onclick=async()=>{
+    const inv=$("#c-inv").value.trim();if(!inv){derr("Add the invoice #.");return}
+    const p=readPay();if(!p.ok){derr(p.msg);return}
+    const withTerms=$("#c-terms").checked&&!!terms,t=QuoteDoc.totals(q),c=clientOf(q),now=new Date().toISOString(),aid=newToken();
+    const lines=[];t.lines.forEach(l=>{lines.push({product:l.name,details:QuoteDoc.details(l).join(" · "),qty:l.qty,unitPrice:l.unitPrice,amount:Math.round(l.qty*l.unitPrice*100)/100});
+      if(l.setup)lines.push({product:`Setup: ${l.name}`,details:"",qty:1,unitPrice:l.setup,amount:l.setup})});
+    if(t.shipping)lines.push({product:"Shipping",details:q.shipVia||"",qty:1,unitPrice:t.shipping,amount:t.shipping});
+    const s=q.shipTo||{};
+    const data={invoiceNumber:inv,orderDate:$("#c-date").value||TODAY_S(),salesRep:q.salesRep,clientName:c.name,clientEmail:c.email.trim().toLowerCase(),clientCompany:c.company,
+      deliveryAddress:[s.company,s.name,s.address].filter(Boolean).join("\n"),inHandsDate:q.inHandsDate||"",deliveryDate:q.deliveryDate||"",shipVia:q.shipVia||"",paymentTerms:q.paymentTerms||"",
+      shipTo:q.shipTo||{},billTo:q.billTo||{},quoteId:id,quoteNumber:q.quoteNumber,quoteLines:q.lines||[],shippingAmt:q.shipping||"",taxPct:q.taxPct||"",notes:q.notes||"",
+      lines,subtotal:t.subtotal,tax:t.tax,total:t.total,includeTerms:withTerms,
+      terms:terms?{version:terms.version,effectiveDate:terms.effectiveDate,company:terms.company,sections:terms.sections}:{version:0,effectiveDate:"",company:company(),sections:[]},
+      payment:p.payment,message:$("#c-msg").value.trim(),status:"draft",createdAt:now,createdBy:me.email,createdByName:MYNAME,updatedAt:now,history:[{at:now,by:MYNAME,what:`Invoice made from quote ${q.quoteNumber}`}]};
+    const b=$("#c-make");b.disabled=true;
+    try{await db.collection("acceptances").doc(aid).set(data);
+      await db.collection("quotes").doc(id).update({status:"invoiced",invoiceId:aid,invoiceNumber:inv,updatedAt:now,updatedBy:me.email,history:[...(q.history||[]),{at:now,by:MYNAME,what:`Converted to invoice ${inv}`}]});
+      close();ui.view="send";render();openAcc(aid,true);APP.toast(`Invoice ${inv} created`)}
+    catch(e){b.disabled=false;derr(e&&e.code==="permission-denied"?"You don't have permission to do that.":"Couldn't create the invoice. Try again.")}
+  };
+}
+// the invoice (or a Sales Navigator order sent for acceptance) as a document for the PDF
+function invoiceDoc(a,withTerms){
+  const q=a.quoteLines?{quoteNumber:a.quoteNumber,salesRep:a.salesRep,shipTo:a.shipTo,billTo:a.billTo,paymentTerms:a.paymentTerms,inHandsDate:a.inHandsDate,deliveryDate:a.deliveryDate,shipVia:a.shipVia,
+      lines:a.quoteLines,shipping:a.shippingAmt,taxPct:a.taxPct,notes:a.notes}
+    :{salesRep:a.salesRep,billTo:{company:a.clientCompany,name:a.clientName,email:a.clientEmail},shipTo:{address:a.deliveryAddress},inHandsDate:a.inHandsDate,
+      lines:(a.lines||[]).map(l=>({name:l.product,extra:l.details,qty:l.qty,unitPrice:l.unitPrice})),taxPct:a.subtotal?Math.round(a.tax/a.subtotal*10000)/100:0};
+  return QuoteDoc.html(q,(a.terms&&a.terms.company)||company(),{kind:"invoice",invoiceNumber:a.invoiceNumber,invoiceDate:a.orderDate,payUrl:a.payment&&a.payment.url,terms:withTerms&&a.terms&&a.terms.sections&&a.terms.sections.length?a.terms:null});
+}
+(ACC_FULL?db.collection("quotes"):db.collection("quotes").where("salesRep","==",MYNAME)).onSnapshot(s=>{QUOTES=s.docs.map(d=>({...d.data(),_id:d.id}));qLoaded=true;if(ui.view==="quotes")render()},()=>{qLoaded=true;if(ui.view==="quotes")render()});
+
 // ?invoice=<#> (from Sales Navigator) starts one; ?id=<token> opens one
 let accParam=new URLSearchParams(location.search);
 function handleAccParams(){
@@ -308,7 +552,7 @@ function handleAccParams(){
   if(id)openAcc(id);else{const ex=ACC.find(a=>String(a.invoiceNumber).toUpperCase()===inv.toUpperCase()&&a.status!=="cancelled");if(ex)openAcc(ex._id);else openNew(inv)}
 }
 let ordLoaded=false;
-(ACC_FULL?db.collection("acceptances"):db.collection("acceptances").where("salesRep","==",MYNAME)).onSnapshot(s=>{ACC=s.docs.map(d=>({...d.data(),_id:d.id}));accLoaded=true;if(ui.view==="send")render();handleAccParams()},()=>{accLoaded=true;render()});
+(ACC_FULL?db.collection("acceptances"):db.collection("acceptances").where("salesRep","==",MYNAME)).onSnapshot(s=>{ACC=s.docs.map(d=>({...d.data(),_id:d.id}));accLoaded=true;if(ui.view==="send"||ui.view==="quotes")render();handleAccParams()},()=>{accLoaded=true;render()});
 if(SALES!=="none"){
   db.doc("settings/config").get().then(s=>{if(s.exists)SCFG={...SCFG,...s.data()}}).catch(()=>{});
   (SALES==="full"?db.collection("orders"):db.collection("orders").where("salesRep","==",MYNAME)).onSnapshot(s=>{ORD=s.docs.map(d=>({...d.data(),_id:d.id}));ordLoaded=true;handleAccParams()},()=>{ordLoaded=true});
