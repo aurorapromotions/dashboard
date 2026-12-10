@@ -142,6 +142,7 @@ legend{font-weight:700;font-size:13px;padding:0 6px}
   <div id="setup-note"></div>
   <section id="v-log"></section>
   <section id="v-mine" hidden></section>
+  <section id="v-projects" hidden></section>
   <section id="v-team" hidden></section>
   <section id="v-dept" hidden></section>
   <section id="v-sales" hidden></section>
@@ -152,6 +153,9 @@ legend{font-weight:700;font-size:13px;padding:0 6px}
 APP.ready.then(()=>{
 "use strict";
 const db=APP.fs,esc=APP.esc,me=APP.member.email,FULL=APP.level("performance")==="full";
+// Team managers (between admins and employees) see their own department(s); the sales manager also sees the sales leads
+const MGR=!FULL&&APP.isManager,MYD=APP.myDepts||[],SALESMGR=MGR&&MYD.includes("sales"),SALESVIEW=FULL||SALESMGR,TEAMVIEW=FULL||MGR;
+const HAS_PROJECTS=APP.level("projects")!=="none";
 const $=s=>document.querySelector(s);
 const pad=n=>String(n).padStart(2,"0");
 const dayKey=d=>`${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
@@ -189,6 +193,7 @@ function applyNotLeads(){
 let loaded={set:false,act:false},denied=false;
 const ui={view:"log",period:"week"};
 try{Object.assign(ui,JSON.parse(localStorage.getItem("perf-ui")||"{}"))}catch(e){}
+{const t=new URLSearchParams(location.search).get("tab");if(t)ui.view=t;}
 const saveUi=()=>{try{localStorage.setItem("perf-ui",JSON.stringify(ui))}catch(e){}};
 
 // a department always has an id, a name and lists of types and platforms (defaults fill any gaps)
@@ -213,11 +218,13 @@ const fmtDay=iso=>new Date(iso).toLocaleDateString("en-US",{timeZone:TZ,weekday:
 const fmtTime=iso=>new Date(iso).toLocaleTimeString("en-US",{timeZone:TZ,hour:"numeric",minute:"2-digit",timeZoneName:"short"});
 const fmtDT=iso=>iso?`${fmtDay(iso)} · ${fmtTime(iso)}`:"—";
 const err=e=>e&&e.code==="permission-denied"?"You don't have permission to do that.":"Couldn't save. Check your connection and try again.";
-const deptOf=e=>SET.people[e]||"";
+const deptOf=e=>SET.people[e]||(MEMBERS.find(m=>m.email===e)||{}).dept||"";
+const visibleDepts=()=>FULL?SET.departments:SET.departments.filter(d=>MYD.includes(d.id));
+const deptPeople=id=>MEMBERS.filter(m=>m.active===true&&deptOf(m.email)===id).map(m=>m.email);
 const dept=id=>SET.departments.find(d=>d.id===id);
 const myDept=()=>dept(deptOf(me));
 const isMailboxOwner=()=>(SET.salesMailboxes||[]).some(b=>b.email===me||b.person===me);
-const canSales=()=>FULL||isMailboxOwner();
+const canSales=()=>FULL||SALESMGR||isMailboxOwner();
 const qty=a=>Math.max(1,Math.round(+a.qty||1));
 function hours(ms){if(ms==null||!isFinite(ms))return "—";const h=ms/36e5;if(h<1)return `${Math.max(1,Math.round(h*60))} min`;if(h<48)return `${Math.round(h*10)/10} h`;return `${Math.round(h/24*10)/10} days`}
 
@@ -243,18 +250,19 @@ const targetLabel=t=>`${t.count} ${t.type||"activities"}${t.platform?` on ${t.pl
 // ---------- render ----------
 function render(){
   // tabs: managers get an overview, one tab per department and the sales leads; everyone else their own
-  const tabs=[["log","Log activity"],["mine","My performance"],...(FULL?[["team","All departments"],...SET.departments.map(d=>["dept:"+d.id,d.name])]:[]),
+  const tabs=[["log","Log activity"],["mine","My performance"],...(HAS_PROJECTS?[["projects","Projects & tasks"]]:[]),
+    ...(TEAMVIEW?[["team",FULL?"All departments":"My team"],...visibleDepts().map(d=>["dept:"+d.id,d.name])]:[]),
     ...(canSales()?[["sales","Sales leads"]]:[]),...(FULL?[["settings","Settings"]]:[])];
-  if(!tabs.some(t=>t[0]===ui.view))ui.view=FULL?"team":"log";
+  if(!tabs.some(t=>t[0]===ui.view))ui.view=TEAMVIEW?"team":"log";
   $("#tabs").innerHTML=tabs.map(([v,l])=>`<button role="tab" data-v="${esc(v)}" aria-selected="${v===ui.view}">${esc(l)}</button>`).join("");
   const sec=ui.view.startsWith("dept:")?"dept":ui.view;
-  ["log","mine","team","dept","sales","settings"].forEach(v=>$("#v-"+v).hidden=v!==sec);
-  $("#period").hidden=ui.view==="log"||ui.view==="settings";
+  ["log","mine","projects","team","dept","sales","settings"].forEach(v=>$("#v-"+v).hidden=v!==sec);
+  $("#period").hidden=ui.view==="log"||ui.view==="settings"||ui.view==="projects";
   $("#period").innerHTML=PERIODS.map(([k,l])=>`<button type="button" data-p="${k}" aria-pressed="${ui.period===k}">${l}</button>`).join("");
   const d=myDept();
-  $("#sub").textContent=FULL?"Daily activity and results for every department.":d?`${d.name} · your own activity and results. Only you and your managers see these.`:"Your own activity and results. Only you and your managers see these.";
+  $("#sub").textContent=FULL?"Daily activity and results for every department.":MGR?`Team manager · ${visibleDepts().map(x=>x.name).join(", ")||"no department yet (ask an admin)"}: your team's activity, plus your own.`:d?`${d.name} · your own activity and results. Only you and your managers see these.`:"Your own activity and results. Only you and your managers see these.";
   $("#setup-note").innerHTML=denied?`<div class="notice"><b>One-time setup needed.</b> The database rules for Team Performance haven't been published yet. An admin needs to publish the new <code>firestore.rules</code> in the Firebase console (see the Handbook, section "Team Performance").</div>`:"";
-  ({log:renderLog,mine:renderMine,team:renderTeam,dept:()=>renderDept(ui.view.slice(5)),sales:renderSales,settings:renderSettings})[sec]();
+  ({log:renderLog,mine:renderMine,projects:renderProjects,team:renderTeam,dept:()=>renderDept(ui.view.slice(5)),sales:renderSales,settings:renderSettings})[sec]();
 }
 
 // ----- log activity -----
@@ -413,9 +421,9 @@ function renderTeam(){
   const el=$("#v-team");
   if(!loaded.act||!loaded.set){el.innerHTML='<div class="card empty">Loading…</div>';return}
   const active=new Set(MEMBERS.filter(m=>m.active===true).map(m=>m.email));
-  const unassigned=MEMBERS.filter(m=>m.active===true&&!deptOf(m.email)&&m.role!=="admin");
-  const sections=SET.departments.map(d=>{
-    const ppl=Object.keys(SET.people).filter(e=>SET.people[e]===d.id&&active.has(e)).sort((a,b)=>nameOf(a).localeCompare(nameOf(b)));
+  const unassigned=FULL?MEMBERS.filter(m=>m.active===true&&!deptOf(m.email)&&m.role!=="admin"):[];
+  const sections=visibleDepts().map(d=>{
+    const ppl=deptPeople(d.id).sort((a,b)=>nameOf(a).localeCompare(nameOf(b)));
     const s=summary(ppl);
     const rows=ppl.map(e=>{const x=summary([e]),top=x.byType.slice(0,3).map(([k,v])=>`${esc(k)} ${v}`).join(" · ");
       return `<tr class="click" data-person="${esc(e)}"><td>${who(e)}</td><td class="num">${x.total}</td><td>${top||'<span class="hint">—</span>'}</td>
@@ -430,16 +438,23 @@ function renderTeam(){
   }).join("");
   el.innerHTML=(unassigned.length?`<div class="notice info">${plural(unassigned.length,"person")} ${unassigned.length===1?"isn't":"aren't"} in a department yet: ${unassigned.map(m=>esc(m.name||m.email)).join(", ")}. <button class="ap-link" data-go="settings">Choose departments</button></div>`:"")+sections;
 }
+// ----- Projects & tasks: the existing Projects tool, unchanged, shown inside Team Performance -----
+function renderProjects(){
+  const el=$("#v-projects");
+  if(el.querySelector("iframe"))return; // keep it loaded (and where the person was) when switching tabs
+  el.innerHTML=`<iframe src="../projects/?embed=1" title="Projects and tasks" style="width:100%;height:max(640px,calc(100vh - 210px));border:0;display:block;background:transparent"></iframe>
+    <p class="hint" style="margin:8px 0 0">Projects and tasks: managers assign tasks to their team; everyone adds their own and ticks them off at the end of the day. <a href="../projects/" target="_blank" rel="noopener">Open in its own window</a>.</p>`;
+}
 // entries belong to the department they were logged for (older entries: the person's department)
 const entryDept=a=>a.dept||SET.people[a.owner]||"";
 function renderDept(id){
   const el=$("#v-dept"),d=dept(id);
-  if(!d){ui.view="team";render();return}
+  if(!d||!visibleDepts().includes(d)){ui.view="team";render();return}
   if(!loaded.act||!loaded.set){el.innerHTML='<div class="card empty">Loading…</div>';return}
   const r=range(ui.period),active=new Set(MEMBERS.filter(m=>m.active===true).map(m=>m.email));
   const all=ACT.filter(a=>entryDept(a)===id),list=all.filter(a=>inRange(a.date,r));
   // people: everyone in the department, plus anyone else who logged work for it
-  const ppl=[...new Set([...Object.keys(SET.people).filter(e=>SET.people[e]===id&&active.has(e)),...list.map(a=>a.owner)])].sort((a,b)=>nameOf(a).localeCompare(nameOf(b)));
+  const ppl=[...new Set([...deptPeople(id),...list.map(a=>a.owner)])].sort((a,b)=>nameOf(a).localeCompare(nameOf(b)));
   const tot=x=>x.reduce((n,a)=>n+qty(a),0);
   const by=(x,k)=>{const m={};x.forEach(a=>{const v=a[k]||"Not specific";m[v]=(m[v]||0)+qty(a)});return Object.entries(m).sort((p,q)=>q[1]-p[1])};
   const today=new Set(all.filter(a=>a.date===TODAY).map(a=>a.owner));
@@ -498,7 +513,7 @@ const leadState=l=>leadStatus(l).s||"active";
 const STATE_LABEL={won:"Won",lost:"Lost",stopped:"No follow-ups needed",optout:"Client asked to stop",paused:"Follow-ups paused",notlead:"Not a lead",review:"To check",active:"Open"};
 const STATE_HELP={won:"they ordered",lost:"went elsewhere / not buying",stopped:"no more follow-ups required",optout:"the client asked us to stop contacting them",paused:"e.g. preparing options; reminders stop until the date you pick",notlead:"irrelevant: spam, supplier, test, wrong number…; removed from the lists and numbers"};
 const isOpen=l=>["active","paused"].includes(leadState(l));
-const canSetStatus=l=>FULL||l.owner===me;
+const canSetStatus=l=>FULL||SALESMGR||l.owner===me;
 const scheduleText=()=>{const d=SET.followupDays;return `Day ${d.join(", ")}, then every ${SET.followupThen} days`};
 // What a lead needs next. Day 1 = the day the lead registered (or the client's last reply, which restarts
 // the schedule); follow-up N is due on the Nth schedule day. Only emails/SMS sent by hand count.
@@ -605,7 +620,7 @@ const syncList=()=>{const list=Object.values(SET.syncs||{}).filter(y=>y&&y.at);
 const connected=()=>LEADS.length>0||EVENTS.length>0||syncList().length>0;
 // one status line per mailbox (managers see all, plus mailboxes not connected yet)
 function syncLine(){
-  const list=syncList().filter(y=>FULL||y.owner===me||y.mailbox===me),seen=new Set(list.map(y=>y.mailbox));
+  const list=syncList().filter(y=>SALESVIEW||y.owner===me||y.mailbox===me),seen=new Set(list.map(y=>y.mailbox));
   const part=(n,x)=>!x||x.off?"":x.ok?`${n} ✓`:`<span class="late">${n}: problem</span>`;
   const rows=list.map(y=>{const ago=Date.now()-new Date(y.at),late=ago>2*36e5;
     const prob=[y.gmail,y.ghl,y.saved].filter(x=>x&&!x.ok).map(x=>esc(x.msg||"")).join(" · ");
@@ -678,7 +693,7 @@ function renderSales(){
         ${list.map(({l})=>{const c=channelsOf(l),fr=responsesOf(l).find(r=>r.kind==="first");
           const lastOutAt=c.lastOutAt||l.lastOutAt,lastOutCh=c.lastOut||(l.lastOutVia==="SMS"?"SMS":"");
           return `<tr class="click" data-lead="${esc(l._id)}">
-          <td><b>${esc(leadName(l))}</b><small>${esc(l.source||"")}${l.campaign?` · ${esc(l.campaign)}`:""}${FULL&&l.owner?` · ${esc(first(l.owner))}`:""}</small></td>
+          <td><b>${esc(leadName(l))}</b><small>${esc(l.source||"")}${l.campaign?` · ${esc(l.campaign)}`:""}${SALESVIEW&&l.owner?` · ${esc(first(l.owner))}`:""}</small></td>
           <td>${leadDate(l)?when2(leadDate(l)):'<span class="hint">earlier</span>'}</td>
           <td>${fr&&fr.out?`${when2(fr.out)}<small>${esc(chShort(fr.outCh)||"")}${fr.outCh?" · ":""}${fr.onTime?'<span class="good">on time</span>':'<span class="late">late</span>'} (${hours(fr.ms)})</small>`:fr?`<span class="${fr.onTime===false?"late":"hint"}">Not yet</span>`:'<span class="hint">—</span>'}</td>
           <td>${lastOutAt?`${when2(lastOutAt)}<small>${esc(chShort(lastOutCh))}${lastOutCh?" · ":""}${plural(+l.followups||0,"message")} sent</small>`:'<span class="hint">None</span>'}</td>
@@ -767,7 +782,7 @@ async function openLead(id){
     catch(e){APP.toast(e&&e.code==="permission-denied"?"Couldn't change it: the database rules need updating (Handbook → Sales Sync).":err(e))}
   });
   try{
-    let q=db.collection("salesEvents").where("leadKey","==",l._id);if(!FULL)q=q.where("owner","==",me);
+    let q=db.collection("salesEvents").where("leadKey","==",l._id);if(!SALESVIEW)q=q.where("owner","==",me);
     const snap=await q.get();const ev=snap.docs.map(d=>d.data()).sort((a,b)=>String(a.at).localeCompare(String(b.at)));
     const label=e=>e.dir==="in"?(e.kind==="form"?(e.manual?`✍️ Lead added by ${esc(first(e.addedBy)||"hand")} · ${esc(e.via||"")}`:`📥 Lead registered · ${esc(e.via||"form")}`):`⬅ Client · ${e.kind==="sms"?"SMS":"Email"}`)
       :`${isAutoMsg(e,leadDate(l))?"⚙ Automatic":"➡ "+esc(first(e.owner)||"Us")} · ${e.kind==="sms"?"SMS":"Email"}`;
@@ -1003,15 +1018,21 @@ db.doc("settings/performance").onSnapshot(s=>{
 },onErr);
 // managers load the last 120 days of everyone's activity; everyone else only ever loads their own
 const since=(()=>{const d=new Date();d.setDate(d.getDate()-120);return dayKey(d)})();
-(FULL?db.collection("activity").where("date",">=",since):db.collection("activity").where("owner","==",me)).onSnapshot(snap=>{
+if(FULL)db.collection("activity").where("date",">=",since).onSnapshot(snap=>{
   ACT=snap.docs.map(d=>Object.assign({},d.data(),{_id:d.id}));loaded.act=true;refresh();
 },onErr);
+else{
+  // employees load their own entries; team managers also their departments' entries
+  let own=[],team=[];const merge=()=>{const m={};[...team,...own].forEach(a=>{m[a._id]=a});ACT=Object.values(m);loaded.act=true;refresh()};
+  db.collection("activity").where("owner","==",me).onSnapshot(snap=>{own=snap.docs.map(d=>Object.assign({},d.data(),{_id:d.id}));merge()},onErr);
+  if(MGR&&MYD.length)db.collection("activity").where("dept","in",MYD.slice(0,10)).onSnapshot(snap=>{team=snap.docs.map(d=>Object.assign({},d.data(),{_id:d.id})).filter(a=>a.date>=since);merge()},()=>{});
+}
 // sales tracking (written only by the connector): managers see all, the mailbox owner sees their own
-(FULL?db.collection("salesLeads"):db.collection("salesLeads").where("owner","==",me)).onSnapshot(snap=>{RAW_LEADS=snap.docs.map(d=>Object.assign({},d.data(),{_id:d.id}));applyNotLeads();refresh()},()=>{});
+(SALESVIEW?db.collection("salesLeads"):db.collection("salesLeads").where("owner","==",me)).onSnapshot(snap=>{RAW_LEADS=snap.docs.map(d=>Object.assign({},d.data(),{_id:d.id}));applyNotLeads();refresh()},()=>{});
 // the last 4 months of messages (each document loaded counts against the database's daily limit);
 // a lead's full conversation is loaded when it's opened
 const evSince=(()=>{const d=new Date();d.setDate(d.getDate()-120);return d.toISOString()})();
-(FULL?db.collection("salesEvents").where("at",">=",evSince):db.collection("salesEvents").where("owner","==",me)).onSnapshot(snap=>{RAW_EVENTS=snap.docs.map(d=>d.data());applyNotLeads();refresh()},()=>{});
+(SALESVIEW?db.collection("salesEvents").where("at",">=",evSince):db.collection("salesEvents").where("owner","==",me)).onSnapshot(snap=>{RAW_EVENTS=snap.docs.map(d=>d.data());applyNotLeads();refresh()},()=>{});
 $("#page").hidden=false;render();
 });
 </script>

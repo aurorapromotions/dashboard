@@ -35,9 +35,9 @@ a{color:var(--accent)}
 <div class="hd"><img src="../assets/logo.png" alt="Aurora Promotions"><h1>Sales Sync setup</h1></div>
 <p class="lead">Connects a sales mailbox (Gmail) and, optionally, <b>GoHighLevel</b> to <b>Team Performance → Sales</b>. Do this once for <b>each</b> sales mailbox, signed in as that mailbox (Google only lets a script read its own mailbox). About 5 minutes. It only <b>reads</b>: it never sends, changes or deletes any email, message or contact.</p>
 
-<div class="step latest"><h2><i>★</i>Latest update (10 Dec, uses far less of the database): helper only</h2>
-<p style="margin:0 0 8px;color:var(--ink-2)">The database rules haven't changed since the last update. If you already published them, skip A. Only <b>B</b> is needed.</p>
-<details><summary style="cursor:pointer;color:var(--ink-2)">A. Database rules (only if not published yet)</summary><p style="margin:8px 0 8px;color:var(--ink-2)"><b>A. Database rules</b> (the dashboard owner, on a computer, about 1 minute). Needed for the <b>Not a lead</b> button.</p><ol>
+<div class="step latest"><h2><i>★</i>Latest update (10 Dec, Team manager role): publish the rules</h2>
+<p style="margin:0 0 8px;color:var(--ink-2)"><b>This time only A is needed</b> (the new Team manager role). The helper hasn't changed: skip B.</p>
+<details open><summary style="cursor:pointer;color:var(--ink-2)">A. Database rules</summary><p style="margin:8px 0 8px;color:var(--ink-2)"><b>A. Database rules</b> (the dashboard owner, on a computer, about 1 minute). Needed for the <b>Team manager</b> role: managers adding and editing employees in their departments, and seeing their team's work.</p><ol>
 <li>Click <b>Copy database rules</b> below.</li>
 <li>Open <a href="https://console.firebase.google.com/project/sales-navigator-1b716/firestore/rules" target="_blank" rel="noopener">Firebase → Firestore Database → Rules</a> (signed in as the owner).</li>
 <li>Click inside the rules, press <b>Ctrl+A</b> (Mac: ⌘+A) to select everything, then <b>Ctrl+V</b> (⌘+V) to paste over it.</li>

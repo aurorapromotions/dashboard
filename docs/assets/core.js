@@ -34,9 +34,11 @@ if(isLocal){
   try{if(q==="off")sessionStorage.removeItem("ap-demo");else if(q)sessionStorage.setItem("ap-demo",q);demoRole=sessionStorage.getItem("ap-demo")}catch(e){demoRole=q&&q!=="off"?q:null}
 }
 
-const APP={OWNER,TOOLS,LEVELS,LEVEL_HELP,page:PAGE,member:null,isAdmin:false,demo:!!demoRole,fs:null,auth:null,esc,
+const APP={OWNER,TOOLS,LEVELS,LEVEL_HELP,page:PAGE,member:null,isAdmin:false,isManager:false,myDepts:[],
+  // Projects lives inside Team Performance (its own page still works, e.g. for people without Team Performance)
+  toolHref(t){return t.k==="projects"&&APP.level("performance")!=="none"?"performance/?tab=projects":t.href},demo:!!demoRole,fs:null,auth:null,esc,
   level(tool){if(!APP.member)return "none";if(APP.isAdmin)return "full";const t=TOOLS.find(x=>x.k===tool)||{};if(t.everyone)return "full";return (APP.member.access||{})[tool]||t.defaultLevel||"none"},
-  roleLabel(m){if(!m)return "";if(m.role==="admin")return "Admin";return Object.values(m.access||{}).includes("full")?"Team lead":"Member"},
+  roleLabel(m){if(!m)return "";if(m.role==="admin")return "Admin";if(m.role==="manager")return "Team manager";return Object.values(m.access||{}).includes("full")?"Team lead":"Employee"},
   toast(msg){const t=document.createElement("div");t.className="ap-toast";t.setAttribute("role","status");t.textContent=msg;document.body.appendChild(t);setTimeout(()=>t.remove(),3000)},
 };
 window.APP=APP;
@@ -89,12 +91,13 @@ function signInScreen(auth){
 
 function allowedHere(){
   if(PAGE.tool==="home")return true;
-  if(PAGE.tool==="team")return APP.isAdmin;
+  if(PAGE.tool==="team")return APP.isAdmin||APP.isManager;
   return APP.level(PAGE.tool)!=="none";
 }
 function renderBar(){
-  const links=TOOLS.filter(t=>t.ready&&APP.level(t.k)!=="none").map(t=>[t.k,t.l,t.href]);
-  if(APP.isAdmin)links.push(["team","Team & Access","team/"]);
+  // Projects is a tab of Team Performance, so it has no menu link of its own for people who can open Team Performance
+  const links=TOOLS.filter(t=>t.ready&&APP.level(t.k)!=="none"&&!(t.k==="projects"&&APP.level("performance")!=="none")).map(t=>[t.k,t.l,t.href]);
+  if(APP.isAdmin||APP.isManager)links.push(["team","Team & Access","team/"]);
   const m=APP.member;
   const b=document.createElement("header");b.className="ap-bar";
   b.innerHTML=`<div class="ap-bar-in"><a class="ap-brand" href="${PAGE.base||"./"}"><img src="${PAGE.base}assets/logo.png" alt="">Aurora Promotions <span>Dashboard</span></a>
@@ -109,8 +112,11 @@ function signOut(){
 }
 function admit(m,resolve){
   APP.member=Object.assign({access:{}},m);APP.isAdmin=m.role==="admin";
+  APP.isManager=m.role==="manager";APP.myDepts=Array.isArray(m.departments)?m.departments:[];
   if(!allowedHere()){blocked(PAGE.tool==="team"?"Only admins can manage the team.":"You don't have access to this tool. Ask an admin if you need it.",true);return}
-  hideGate();renderBar();resolve(APP);
+  // inside another page (Projects in Team Performance): no top bar
+  if(new URLSearchParams(location.search).has("embed"))document.body.classList.add("ap-embed");else renderBar();
+  hideGate();resolve(APP);
 }
 
 // ---------- Firebase ----------
@@ -167,7 +173,7 @@ function demoDb(){
     delete:async()=>{delete coll(c)[id];persist();notify()},
     onSnapshot:(cb)=>watch(()=>snapDoc(c,id),cb)}}
   function query(c,filters){
-    const snap=()=>{const docs=Object.keys(coll(c)).filter(id=>filters.every(([f,op,v])=>{const x=coll(c)[id][f];return op==="array-contains"?Array.isArray(x)&&x.includes(v):op===">="?x>=v:op==="<="?x<=v:op===">"?x>v:op==="<"?x<v:x===v})).map(id=>snapDoc(c,id));return {docs,size:docs.length,empty:!docs.length,forEach:fn=>docs.forEach(fn)}};
+    const snap=()=>{const docs=Object.keys(coll(c)).filter(id=>filters.every(([f,op,v])=>{const x=coll(c)[id][f];return op==="array-contains"?Array.isArray(x)&&x.includes(v):op==="in"?Array.isArray(v)&&v.includes(x):op===">="?x>=v:op==="<="?x<=v:op===">"?x>v:op==="<"?x<v:x===v})).map(id=>snapDoc(c,id));return {docs,size:docs.length,empty:!docs.length,forEach:fn=>docs.forEach(fn)}};
     return {where:(f,op,v)=>query(c,[...filters,[f,op,v]]),doc:id=>docRef(c,id||newId()),get:async()=>snap(),onSnapshot:(cb)=>watch(snap,cb)};
   }
   return {store,persist,collection:c=>query(c,[]),doc:p=>{const [c,id]=p.split("/");return docRef(c,id)},

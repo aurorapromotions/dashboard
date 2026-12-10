@@ -35,7 +35,7 @@ APP.ready.then(()=>{
   const tiles=APP.TOOLS.filter(t=>APP.isAdmin||APP.level(t.k)!=="none").map(t=>{
     const lv=APP.level(t.k);
     const badge=t.ready?`<span class="ap-pill ${lv}">${t.everyone?"Everyone":t.readOnly?"Read":lv==="full"?"Full access":"Limited access"}</span>`:`<span class="ap-pill">Coming soon</span>`;
-    return t.ready?`<a class="ap-tile" href="${t.href}"><h2>${esc(t.l)}</h2><p>${esc(t.desc)}</p>${badge}</a>`
+    return t.ready?`<a class="ap-tile" href="${APP.toolHref(t)}"><h2>${esc(t.l)}</h2><p>${esc(t.desc)}</p>${badge}</a>`
                   :`<div class="ap-tile soon"><h2>${esc(t.l)}</h2><p>${esc(t.desc)}</p>${badge}</div>`;
   });
   if(APP.isAdmin)tiles.push(`<a class="ap-tile" href="team/"><h2>Team &amp; Access</h2><p>Add admins and team members, set their login and which tools they can use.</p><span class="ap-pill admin">Admins only</span></a>`);
@@ -78,7 +78,7 @@ APP.ready.then(()=>{
   if(lv("projects")!=="none"){
     (lv("projects")==="full"?db.collection("tasks").where("assignee","==",m.email):db.collection("tasks").where("team","array-contains",m.email)).get().then(s=>{
       const open=s.docs.map(d=>d.data()).filter(t=>t.assignee===m.email&&t.status!=="done"),late=open.filter(t=>t.dueDate&&t.dueDate<TODAY).length;
-      card("tasks","projects/","Your open tasks",String(open.length),late?`${late} late`:"None late",late>0);
+      card("tasks",APP.toolHref(APP.TOOLS.find(t=>t.k==="projects")),"Your open tasks",String(open.length),late?`${late} late`:"None late",late>0);
     }).catch(()=>{});
   }
 });

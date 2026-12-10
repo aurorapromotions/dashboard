@@ -82,3 +82,7 @@ a.ap-tile:hover{border-color:var(--accent)}
 .ap-pill.limited{background:var(--info-soft);color:var(--info-ink)}
 .ap-pill.admin{background:var(--accent-soft);color:var(--ink)}
 .ap-pill.off{background:var(--crit-soft);color:var(--crit)}
+
+/* a tool shown inside another page (Projects in Team Performance) */
+body.ap-embed .ap-wrap{padding-top:4px;padding-left:0;padding-right:0}
+body.ap-embed .ap-wrap>.head h1{font-size:20px}

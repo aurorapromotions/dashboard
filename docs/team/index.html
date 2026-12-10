@@ -46,10 +46,12 @@ legend{font-weight:700;font-size:13px;padding:0 6px}
     <button class="ap-btn ap-primary" id="btn-add">+ Add person</button>
   </div>
   <div class="legend">
-    <div><b>Admin</b>Full access to every tool, and can manage the team.</div>
-    <div><b>Team lead</b>A member with <i>Full</i> access to one or more tools, for example a sales lead.</div>
-    <div><b>Member</b><i>Limited</i> access: sees only their own records, can add and edit, not delete.</div>
+    <div><b>Admin</b>Full access to every tool, and can manage everyone's access.</div>
+    <div><b>Team manager</b>Manages their department(s): sees the team's work in Team Performance, and adds employees and changes their access here.</div>
+    <div><b>Team lead</b>An employee with <i>Full</i> access to one or more tools, for example a sales lead.</div>
+    <div><b>Employee</b><i>Limited</i> access: sees only their own records, can add and edit, not delete.</div>
   </div>
+  <p class="ap-note" id="mgr-note" style="margin:0 0 10px"></p>
   <div class="card"><div class="tbl"><table id="tbl"></table></div></div>
   <p class="ap-note" style="margin-top:10px">Turning someone off stops them signing in right away. Their records stay. A person's name is also their sales rep name in Sales Navigator.</p>
 </main>
@@ -59,9 +61,16 @@ APP.ready.then(()=>{
 "use strict";
 const esc=APP.esc,db=APP.fs,$=s=>document.querySelector(s);
 const TOOLS=APP.TOOLS.filter(t=>!t.everyone),me=APP.member.email; // tools open to everyone need no access setting
+// Admins manage everyone. Team managers manage employees in their own department(s), giving at most the access they have.
+const ADMIN=APP.isAdmin,MGR=!ADMIN&&APP.isManager,MYD=APP.myDepts||[];
+const RANK={none:0,limited:1,full:2};
+const myLevel=k=>APP.level(k);
+const deptOf=m=>(PERF.people||{})[m.email]||m.dept||"";
+const deptName=id=>(PERF.departments.find(d=>d.id===id)||{}).name||id;
+const canEdit=m=>ADMIN||(MGR&&m.role!=="admin"&&m.role!=="manager"&&m.email!==me&&MYD.includes(deptOf(m)));
 let PEOPLE=[],PERF={departments:[],people:{}};
 const PERF_DEFAULT=[{id:"sales",name:"Sales"},{id:"social",name:"Social Media"},{id:"marketing",name:"Marketing"},{id:"design",name:"Design"}];
-db.doc("settings/performance").onSnapshot(s=>{const d=s.exists?s.data():{};PERF={departments:Array.isArray(d.departments)&&d.departments.length?d.departments:PERF_DEFAULT,people:d.people||{}}},()=>{PERF={departments:PERF_DEFAULT,people:{}}});
+db.doc("settings/performance").onSnapshot(s=>{const d=s.exists?s.data():{};PERF={departments:Array.isArray(d.departments)&&d.departments.length?d.departments:PERF_DEFAULT,people:d.people||{}};if(PEOPLE.length)render()},()=>{PERF={departments:PERF_DEFAULT,people:{}}});
 
 function levelPill(m,k){
   const ro=(TOOLS.find(t=>t.k===k)||{}).readOnly;
@@ -70,14 +79,15 @@ function levelPill(m,k){
   return lv==="none"?'<span class="ap-note">—</span>':`<span class="ap-pill ${lv}">${ro?"Read":APP.LEVELS[lv]}</span>`;
 }
 function render(){
-  const rows=[...PEOPLE].sort((a,b)=>(b.email===APP.OWNER)-(a.email===APP.OWNER)||(b.active===true)-(a.active===true)||String(a.name).localeCompare(String(b.name)));
+  const rows=[...PEOPLE].filter(m=>ADMIN||m.email===me||canEdit(m)).sort((a,b)=>(b.email===APP.OWNER)-(a.email===APP.OWNER)||(b.active===true)-(a.active===true)||String(a.name).localeCompare(String(b.name)));
   $("#tbl").innerHTML=`<thead><tr><th>Name</th><th>Role</th><th>Login</th>${TOOLS.map(t=>`<th>${esc(t.l)}</th>`).join("")}<th>Status</th><th></th></tr></thead><tbody>`+
     rows.map(m=>`<tr class="${m.active===true?"":"off"}"><td><b>${esc(m.name||"")}</b><small>${esc(m.email)}</small></td>
-      <td><span class="ap-pill ${m.role==="admin"?"admin":""}">${m.email===APP.OWNER?"Main admin":APP.roleLabel(m)}</span></td>
+      <td><span class="ap-pill ${m.role==="admin"?"admin":""}">${m.email===APP.OWNER?"Main admin":APP.roleLabel(m)}</span>${m.role==="manager"&&(m.departments||[]).length?`<small>${esc((m.departments||[]).map(deptName).join(", "))}</small>`:deptOf(m)?`<small>${esc(deptName(deptOf(m)))}</small>`:""}</td>
       <td>${m.loginType==="password"?"Email &amp; password":"Google"}</td>
       ${TOOLS.map(t=>`<td>${levelPill(m,t.k)}</td>`).join("")}
       <td>${m.active===true?'<span class="ap-pill full">Active</span>':'<span class="ap-pill off">Off</span>'}</td>
-      <td><button class="ap-btn ap-small" data-edit="${esc(m.email)}">Edit</button></td></tr>`).join("")+`</tbody>`;
+      <td>${canEdit(m)?`<button class="ap-btn ap-small" data-edit="${esc(m.email)}">Edit</button>`:""}</td></tr>`).join("")+`</tbody>`;
+  if(MGR)$("#mgr-note").innerHTML=`You're a <b>team manager</b> for ${esc(MYD.map(deptName).join(", ")||"no department yet")}: you can add employees to your team and change their access, up to the access you have yourself. Admins manage managers and other departments.`;
 }
 $("#tbl").onclick=e=>{const b=e.target.closest("[data-edit]");if(b)openForm(PEOPLE.find(p=>p.email===b.dataset.edit))};
 $("#btn-add").onclick=()=>openForm(null);
@@ -85,6 +95,10 @@ $("#btn-add").onclick=()=>openForm(null);
 function openForm(p){
   const isNew=!p,owner=p&&p.email===APP.OWNER,self=p&&p.email===me;
   const m=p?JSON.parse(JSON.stringify(p)):{name:"",email:"",role:"member",active:true,loginType:"",access:{}};
+  if(p&&!canEdit(p))return;
+  // the levels this person may give for a tool: admins any; managers up to their own (an existing higher level stays selectable)
+  const levelsFor=t=>{const all=t.readOnly?[["none","No access"],["full","Can read"]]:Object.entries(APP.LEVELS);if(ADMIN)return all;
+    const cur=(m.access||{})[t.k]||t.defaultLevel||"none";return all.filter(([v])=>RANK[v]<=RANK[myLevel(t.k)]||v===cur)};
   $("#drawer-root").innerHTML=`<div class="overlay" id="ov"><div class="drawer" role="dialog" aria-modal="true" aria-labelledby="dt">
     <div class="drawer-h"><h2 id="dt">${isNew?"Add person":"Edit "+esc(m.name||m.email)}</h2><button class="ap-btn ap-small" id="dx" aria-label="Close">✕</button></div>
     <form class="drawer-b" id="pf" novalidate>
@@ -94,17 +108,19 @@ function openForm(p){
         <label class="radio"><input type="radio" name="login" value="google"><span><b>Google account</b><br><span class="hint">For @aurorapromotions.ca company accounts only. They click "Sign in with Google".</span></span></label>
         <label class="radio"><input type="radio" name="login" value="password"><span><b>Email &amp; password</b><br><span class="hint">For any other email. They get an email with a link to set their own password.</span></span></label>
       </fieldset>`:`<p class="hint" style="margin:0">Signs in with: <b>${m.loginType==="password"?"email &amp; password":"Google"}</b></p>`}
-      <fieldset><legend>Role</legend>
-        <label class="radio"><input type="radio" name="role" value="admin" ${m.role==="admin"?"checked":""} ${owner||self?"disabled":""}><span><b>Admin</b><br><span class="hint">Every tool, plus this Team page.</span></span></label>
-        <label class="radio"><input type="radio" name="role" value="member" ${m.role!=="admin"?"checked":""} ${owner||self?"disabled":""}><span><b>Team member</b><br><span class="hint">Only the tools you choose below.</span></span></label>
+      ${ADMIN?`<fieldset><legend>Role</legend>
+        <label class="radio"><input type="radio" name="role" value="admin" ${m.role==="admin"?"checked":""} ${owner||self?"disabled":""}><span><b>Admin</b><br><span class="hint">Every tool, plus this Team page for everyone.</span></span></label>
+        <label class="radio"><input type="radio" name="role" value="manager" ${m.role==="manager"?"checked":""} ${owner||self?"disabled":""}><span><b>Team manager</b><br><span class="hint">Manages their department(s): sees the team's work in Team Performance, adds employees and changes their access. Tools as chosen below.</span></span></label>
+        <div id="mgr-depts" style="margin:0 0 6px 28px;display:flex;flex-wrap:wrap;gap:6px 14px">${PERF.departments.map(d=>`<label style="display:flex;gap:6px;align-items:center"><input type="checkbox" value="${esc(d.id)}" ${(m.departments||[]).includes(d.id)?"checked":""} ${owner||self?"disabled":""}>${esc(d.name)}</label>`).join("")}</div>
+        <label class="radio"><input type="radio" name="role" value="member" ${m.role!=="admin"&&m.role!=="manager"?"checked":""} ${owner||self?"disabled":""}><span><b>Employee</b><br><span class="hint">Only the tools you choose below.</span></span></label>
         ${owner?'<p class="hint" style="margin:0">The main admin always keeps full access.</p>':self?'<p class="hint" style="margin:0">You can\'t change your own role.</p>':""}
-      </fieldset>
+      </fieldset>`:`<p class="hint" style="margin:0">Role: <b>Employee</b> (only admins make managers or admins).</p>`}
       <fieldset id="acc-set"><legend>Tool access</legend>
         <div class="acc">${TOOLS.map(t=>`<label for="a-${t.k}">${esc(t.l)}${t.ready?"":' <span class="soon">· coming soon</span>'}</label>
-          <select class="ap-sel" id="a-${t.k}">${(t.readOnly?[["none","No access"],["full","Can read"]]:Object.entries(APP.LEVELS)).map(([v,l])=>`<option value="${v}"${((m.access||{})[t.k]||t.defaultLevel||"none")===v?" selected":""}>${l}${v===t.defaultLevel?" (default)":""}</option>`).join("")}</select>`).join("")}</div>
+          <select class="ap-sel" id="a-${t.k}">${levelsFor(t).map(([v,l])=>`<option value="${v}"${((m.access||{})[t.k]||t.defaultLevel||"none")===v?" selected":""}>${l}${v===t.defaultLevel?" (default)":""}</option>`).join("")}</select>`).join("")}</div>
         <p class="hint" style="margin:0"><b>Limited</b>: their own records only, add and edit, no delete. <b>Full</b>: everything in that tool, including delete and settings (a team lead).</p>
       </fieldset>
-      ${PERF.departments.length?`<label class="ap-field"><span>Department (Team Performance)</span><select class="ap-sel" id="f-dept"><option value="">Not tracked</option>${PERF.departments.map(d=>`<option value="${esc(d.id)}"${(PERF.people||{})[m.email]===d.id?" selected":""}>${esc(d.name)}</option>`).join("")}</select><em class="hint">They log their own daily work there and see only their own results.</em></label>`:""}
+      ${PERF.departments.length?`<label class="ap-field"><span>Department (Team Performance)</span><select class="ap-sel" id="f-dept">${ADMIN?'<option value="">Not tracked</option>':""}${PERF.departments.filter(d=>ADMIN||MYD.includes(d.id)).map(d=>`<option value="${esc(d.id)}"${deptOf(m)===d.id?" selected":""}>${esc(d.name)}</option>`).join("")}</select><em class="hint">They log their own daily work there and see only their own results.</em></label>`:""}
       <label class="radio"><input type="checkbox" id="f-active" ${m.active===true?"checked":""} ${owner||self?"disabled":""}><span><b>Can sign in</b><br><span class="hint">Untick to turn off their access without losing their records.</span></span></label>
       <p class="err" id="ferr" role="alert"></p>
     </form>
@@ -114,8 +130,9 @@ function openForm(p){
   const close=()=>{$("#drawer-root").innerHTML="";document.removeEventListener("keydown",esck)};
   const esck=e=>{if(e.key==="Escape")close()};document.addEventListener("keydown",esck);
   $("#dx").onclick=close;$("#fcancel").onclick=close;$("#ov").addEventListener("mousedown",e=>{if(e.target.id==="ov")close()});
-  const syncAdmin=()=>{const adm=document.querySelector('input[name=role][value=admin]').checked;
-    document.querySelectorAll("#acc-set select").forEach(s=>{s.disabled=adm});$("#acc-set").style.opacity=adm?.55:1};
+  const syncAdmin=()=>{const r=document.querySelector('input[name=role][value=admin]'),adm=!!(r&&r.checked);
+    document.querySelectorAll("#acc-set select").forEach(s=>{s.disabled=adm});$("#acc-set").style.opacity=adm?.55:1;
+    const md=$("#mgr-depts"),mg=document.querySelector('input[name=role][value=manager]');if(md)md.style.display=mg&&mg.checked?"flex":"none"};
   document.querySelectorAll("input[name=role]").forEach(r=>r.onchange=syncAdmin);syncAdmin();
   if(isNew){const em=$("#f-email");const pick=()=>{if(!document.querySelector("input[name=login]:checked")||em.dataset.auto){
       document.querySelector(`input[name=login][value=${/@aurorapromotions\.ca$/i.test(em.value.trim())?"google":"password"}]`).checked=true;em.dataset.auto="1"}};
@@ -129,12 +146,17 @@ function openForm(p){
     if(!name){err("Enter their name.");return}
     if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)){err("Enter a valid email address.");return}
     if(PEOPLE.some(x=>x.email!==m.email&&String(x.name).trim().toLowerCase()===name.toLowerCase())){err("Someone else already has this name. Names need to be different so sales reps don't mix up.");return}
-    const role=owner?"admin":document.querySelector("input[name=role]:checked").value;
+    const role=owner?"admin":ADMIN?document.querySelector("input[name=role]:checked").value:"member";
+    const departments=role==="manager"?[...document.querySelectorAll("#mgr-depts input:checked")].map(x=>x.value):null;
+    if(role==="manager"&&!departments.length){err("Choose the department(s) this manager looks after.");return}
     // tools with a default level only store a choice that differs from it (so "No access" is stored as "none")
     const access={};TOOLS.forEach(t=>{const v=$("#a-"+t.k).value;if(v!==(t.defaultLevel||"none"))access[t.k]=v});
     const dept=$("#f-dept")?$("#f-dept").value:null;
+    if(MGR&&!MYD.includes(dept||"")){err("Choose their department.");return}
     const active=owner||self?true:$("#f-active").checked;
     const next=Object.assign({},m,{name,email,role,access,active,updatedAt:new Date().toISOString(),updatedBy:me});
+    if(departments)next.departments=departments;else delete next.departments;
+    if(dept!==null)next.dept=dept; // also on the member record, so managers' permissions can check it
     const btn=$("#fsave");btn.disabled=true;
     try{
       if(isNew){
@@ -152,8 +174,9 @@ function openForm(p){
         }
       }
       await db.collection("members").doc(email).set(next);
-      await syncSalesRep(p,next);
-      if(dept!==null&&dept!==((PERF.people||{})[email]||""))await setDepartment(email,dept);
+      // the sales rep list and Team Performance settings need admin-level access; a manager's save still works without them
+      try{await syncSalesRep(p,next)}catch(e){if(ADMIN)throw e}
+      if(dept!==null&&dept!==((PERF.people||{})[email]||""))try{await setDepartment(email,dept)}catch(e){if(ADMIN)throw e}
       APP.toast(isNew?(next.loginType==="password"?`Added. ${email} will get an email to set a password.`:`Added. ${name} can now sign in with Google.`):"Saved");
       close();
     }catch(e){btn.disabled=false;err(e&&e.code==="permission-denied"?"You don't have permission to do that.":"Couldn't save. Check your connection and try again.")}
