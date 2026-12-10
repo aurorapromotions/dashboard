@@ -173,6 +173,7 @@ const DEF={
   ],
   people:{},targets:{},
 };
+let loadOlderLeads=()=>{};
 let RAW_SET={},SET=structuredClone(DEF),NAMES={},MEMBERS=[],ACT=[],LEADS=[],EVENTS=[],RAW_LEADS=[],RAW_EVENTS=[];
 // "Not leads" (suppliers, team members on other addresses…): hidden here at once; the Sales Sync helper
 // skips them from then on and deletes what it already saved. Entries are emails, +phones or domains.
@@ -705,6 +706,7 @@ function renderSales(){
           <td style="max-width:260px">${latestMsg(l)}</td>
           <td>${statusCell(l)}${canSetStatus(l)&&l.status!=="notlead"?`<button class="ap-link nl-btn" data-notlead="${esc(l._id)}" title="Spam, supplier, test, wrong number…">Not a lead</button>`:""}</td></tr>`}).join("")}</tbody></table></div>`
         :`<div class="empty" style="padding:18px 0">${view==="need"?"Nothing needs action. 🎉":view==="closed"?"No closed leads yet.":"No open leads."}</div>`}
+        ${SALESVIEW&&!olderLoaded?`<p class="hint" style="margin:10px 0 0">Showing leads with activity in the last 4 months. <button class="ap-link" type="button" data-older>Load older leads</button></p>`:""}
         <p class="hint" style="margin:10px 0 0">Leads come from lead emails in Gmail ("New lead from Meta / Google / …") and <b>+ Add lead</b>; other emails that look like new enquiries wait in <b>To check</b>. GoHighLevel adds its SMS and emails to those leads. Irrelevant? Click <b>Not a lead</b> (undo it under Closed). Times are Toronto time (EST). Click a lead for the full conversation and to mark it won, lost or paused. "Follow-up due" is an optional reminder; the rep's reply time is what's measured (on time = within ${RESP_TARGET()/36e5} h). GoHighLevel's automatic messages don't count as the rep's.</p></div></section>`;
 }
 // a short summary of the conversation so far (the AI one from the helper when it's switched on)
@@ -992,6 +994,7 @@ document.querySelector("main").addEventListener("click",e=>{
   const p=e.target.closest("[data-person]");if(p){openPerson(p.dataset.person);return}
   const al=e.target.closest("[data-addlead]");if(al){openAddLead();return}
   const rf=e.target.closest("[data-refresh]");if(rf){requestRefresh(rf);return}
+  const ol=e.target.closest("[data-older]");if(ol){loadOlderLeads(ol);return}
   const nl=e.target.closest("[data-notlead]");if(nl){markNotLead(nl.dataset.notlead);return}
   const cf=e.target.closest("[data-confirm]");if(cf){confirmLead(cf.dataset.confirm);return}
   const lv=e.target.closest("[data-leads]");if(lv){ui.leads=lv.dataset.leads;saveUi();render();return}
@@ -1042,10 +1045,22 @@ else{
   if(MGR&&MYD.length)db.collection("activity").where("dept","in",MYD.slice(0,10)).onSnapshot(snap=>{team=snap.docs.map(d=>Object.assign({},d.data(),{_id:d.id})).filter(a=>a.date>=since);merge()},()=>{});
 }
 // sales tracking (written only by the connector): managers see all, the mailbox owner sees their own
-(SALESVIEW?db.collection("salesLeads"):db.collection("salesLeads").where("owner","==",me)).onSnapshot(snap=>{RAW_LEADS=snap.docs.map(d=>Object.assign({},d.data(),{_id:d.id}));applyNotLeads();refresh()},()=>{});
+// leads with activity in the last 4 months (every document loaded counts against the database's daily limit);
+// "Load older leads" fetches the rest once, on request
+const leadSince=(()=>{const d=new Date();d.setDate(d.getDate()-120);return d.toISOString()})();
+let LIVE_LEADS=[],OLD_LEADS=[],olderLoaded=false;
+const mergeLeads=()=>{const m={};[...OLD_LEADS,...LIVE_LEADS].forEach(l=>{m[l._id]=l});RAW_LEADS=Object.values(m);applyNotLeads();refresh()};
+// recent = registered in the last 4 months, or with a message in the last 4 months (lastActivityAt, set by the helper)
+if(SALESVIEW){let byReg=[],byAct=[];const both=()=>{const m={};[...byReg,...byAct].forEach(l=>{m[l._id]=l});LIVE_LEADS=Object.values(m);mergeLeads()};
+  db.collection("salesLeads").where("registeredAt",">=",leadSince).onSnapshot(snap=>{byReg=snap.docs.map(d=>Object.assign({},d.data(),{_id:d.id}));both()},()=>{});
+  db.collection("salesLeads").where("lastActivityAt",">=",leadSince).onSnapshot(snap=>{byAct=snap.docs.map(d=>Object.assign({},d.data(),{_id:d.id}));both()},()=>{});}
+else db.collection("salesLeads").where("owner","==",me).onSnapshot(snap=>{LIVE_LEADS=snap.docs.map(d=>Object.assign({},d.data(),{_id:d.id}));mergeLeads()},()=>{});
+loadOlderLeads=async btn=>{if(btn)btn.disabled=true;
+  try{const snap=await db.collection("salesLeads").get();OLD_LEADS=snap.docs.map(d=>Object.assign({},d.data(),{_id:d.id}));olderLoaded=true;mergeLeads();APP.toast(`All ${OLD_LEADS.length} leads loaded`)}
+  catch(e){if(btn)btn.disabled=false;APP.toast(err(e))}};
 // the last 4 months of messages (each document loaded counts against the database's daily limit);
 // a lead's full conversation is loaded when it's opened
-const evSince=(()=>{const d=new Date();d.setDate(d.getDate()-120);return d.toISOString()})();
+const evSince=(()=>{const d=new Date();d.setDate(d.getDate()-45);return d.toISOString()})();
 (SALESVIEW?db.collection("salesEvents").where("at",">=",evSince):db.collection("salesEvents").where("owner","==",me)).onSnapshot(snap=>{RAW_EVENTS=snap.docs.map(d=>d.data());applyNotLeads();refresh()},()=>{});
 $("#page").hidden=false;render();
 });

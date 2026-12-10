@@ -230,7 +230,7 @@ function rebuild_(ctx) {
     if (d.data.status && d.data.status !== 'active') return; // a rep decided this lead's status: keep it
     if (!fsQueryIds_('salesEvents', 'leadKey', d.id).length) { fsCommit_([{ delete: docName_('salesLeads/' + d.id) }]); gone++; }
   });
-  ['gmailSince', 'ghlSince', 'ghlContactsSince', 'historyOffset', 'historyDone'].forEach(function (k) { delete ctx.p[k]; ctx.props.deleteProperty(k); });
+  ['gmailSince', 'ghlSince', 'ghlContactsSince', 'historyOffset', 'historyDone', 'backfillCursor'].forEach(function (k) { delete ctx.p[k]; ctx.props.deleteProperty(k); });
   ctx.props.setProperty('leadSig', ctx.leadSig);
   return { ok: true, msg: ids.length ? 'rebuilt with the current lead rules (' + gone + ' old contacts removed)' : '' };
 }
@@ -268,14 +268,15 @@ function backfillLeads_(ctx, batch) {
   // reading every lead costs a database read per lead, so: scan all leads (at most every 30 min) only until each one
   // has been looked back for; after that, only the new leads from recent runs
   var pending = []; try { pending = JSON.parse(ctx.p.pendingBackfill || '[]'); } catch (e) { pending = []; }
-  var scanning = ctx.p.backfillScan !== ctx.btag, todo = [];
-  if (scanning && Date.now() - (+ctx.p.backfillScanAt || 0) > 30 * 60e3) {
-    ctx.props.setProperty('backfillScanAt', String(Date.now()));
-    todo = fsQuery_('salesLeads', null, null, ['backfillDone', 'email', 'phone', 'status']).filter(function (d) {
-      return (d.data.backfillDone || []).indexOf(ctx.btag) < 0 && d.data.status !== 'notlead';
-    });
-    if (!todo.length) ctx.props.setProperty('backfillScan', ctx.btag);
-    todo = todo.slice(0, 60);
+  // walk through the leads a page at a time (25 reads per run), not all of them every time
+  var scanning = ctx.p.backfillScan !== ctx.btag, todo = [], pageEnd = null, pageFull = false;
+  if (scanning) {
+    var q = { from: [{ collectionId: 'salesLeads' }], select: { fields: ['backfillDone', 'email', 'phone', 'status'].map(function (f) { return { fieldPath: f }; }) },
+      orderBy: [{ field: { fieldPath: '__name__' }, direction: 'ASCENDING' }], limit: 25 };
+    if (ctx.p.backfillCursor) q.startAt = { values: [{ referenceValue: docName_('salesLeads/' + ctx.p.backfillCursor) }], before: false };
+    var page = fsRun_(q, 'salesLeads');
+    pageEnd = page.length ? page[page.length - 1].id : null; pageFull = page.length === 25;
+    todo = page.filter(function (d) { return (d.data.backfillDone || []).indexOf(ctx.btag) < 0 && d.data.status !== 'notlead'; });
   } else if (pending.length) {
     var got = fsGetMany_(pending.slice(0, 25).map(function (k) { return 'salesLeads/' + k; }));
     todo = Object.keys(got).map(function (p) { return { id: p.split('/')[1], data: got[p] }; }).filter(function (d) { return (d.data.backfillDone || []).indexOf(ctx.btag) < 0; });
@@ -300,7 +301,12 @@ function backfillLeads_(ctx, batch) {
     if (ctx.ghlKey && ctx.ghlLocation && (email || d.data.phone)) n += ghlHistory_(ctx, batch, d.id, email, d.data.phone).messages;
     ctx.backfilled.push(d.id);
   });
-  return { ok: true, msg: ctx.backfilled.length ? 'full history for ' + ctx.backfilled.length + ' leads (' + n + ' messages)' : '' };
+  // move the page cursor on only when every lead on this page was handled (otherwise the same page again next run)
+  if (scanning && ctx.backfilled.length === todo.length) {
+    if (pageFull) ctx.props.setProperty('backfillCursor', pageEnd);
+    else { ctx.props.setProperty('backfillScan', ctx.btag); ctx.props.deleteProperty('backfillCursor'); }
+  }
+  return { ok: true, msg: ctx.backfilled.length ? 'full history for ' + ctx.backfilled.length + ' leads (' + n + ' messages)' + (scanning ? ', more next run' : '') : '' };
 }
 /** A lead's whole GoHighLevel history: finds the contact(s) by email and by phone. */
 function ghlHistory_(ctx, batch, key, email, phone) {
@@ -798,6 +804,8 @@ function rollup_(ctx, base, info, oldEvents, newEvents) {
   lead.autoCount = autos;
   lead.lastAutoAt = lastAuto || '';
   lead.messageCount = all.length;
+  // the last real activity (registration or any message), used by the dashboard to load recent leads only
+  lead.lastActivityAt = [start, lastIn, lastOut, lastAuto].filter(Boolean).sort().pop() || '';
   lead.phoneKey = phoneKey_(lead.phone);
   // the client wrote last (or registered and hasn't been answered yet)
   lead.needsReply = !!(lastIn && (!lastOut || lastIn > lastOut));
@@ -902,6 +910,9 @@ function fsQuery_(coll, field, value, fields) {
   var q = { from: [{ collectionId: coll }] };
   if (field) q.where = { fieldFilter: { field: { fieldPath: field }, op: 'EQUAL', value: toFs_(value) } };
   if (fields) q.select = { fields: fields.map(function (f) { return { fieldPath: f }; }) };
+  return fsRun_(q, coll);
+}
+function fsRun_(q, coll) {
   var res = fs_('post', base_() + ':runQuery', { structuredQuery: q });
   return (Array.isArray(res) ? res : []).filter(function (x) { return x.document; }).map(function (x) {
     return { id: x.document.name.split('/documents/' + coll + '/')[1], data: fromFs_({ mapValue: { fields: x.document.fields || {} } }) };

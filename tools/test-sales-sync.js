@@ -124,8 +124,10 @@ function world() {
       if (url.endsWith(':batchGet')) return res(200, body.documents.map(n => db[nm(n)] ? { found: { name: n, fields: db[nm(n)] } } : { missing: n }));
       if (url.endsWith(':runQuery')) {
         const sq = body.structuredQuery, c = sq.from[0].collectionId, ff = sq.where && sq.where.fieldFilter;
-        return res(200, Object.keys(db).filter(k => k.startsWith(c + '/') && (!ff || val(db[k][ff.field.fieldPath]) === val(ff.value)))
-          .map(k => ({ document: { name: 'projects/p/databases/(default)/documents/' + k, fields: db[k] } })));
+        let keys = Object.keys(db).filter(k => k.startsWith(c + '/') && (!ff || val(db[k][ff.field.fieldPath]) === val(ff.value))).sort();
+        if (sq.startAt) { const after = nm(sq.startAt.values[0].referenceValue); keys = keys.filter(k => k > after); }
+        if (sq.limit) keys = keys.slice(0, sq.limit);
+        return res(200, keys.map(k => ({ document: { name: 'projects/p/databases/(default)/documents/' + k, fields: db[k] } })));
       }
       return res(404, {});
     }
